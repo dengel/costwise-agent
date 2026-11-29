@@ -1,0 +1,123 @@
+name: Agent evals
+
+# PRs:            mock mode (free, deterministic). Gate on quality + cost regressions.
+# main / weekly:  live mode when ANTHROPIC_API_KEY is set (else mock), then publish
+#                 the dashboard to GitHub Pages.
+# Manual:         pick the mode.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 9 * * 1" # Mondays 09:17 UTC: catches provider/model drift
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Eval mode"
+        type: choice
+        options: [auto, mock, live]
+        default: auto
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evals-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEEPEVAL_TELEMETRY_OPT_OUT: "1"
+  PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      publish: ${{ steps.mode.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[dev]"
+
+      - name: Choose mode
+        id: mode
+        env:
+          HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+          REQUESTED: ${{ inputs.mode || 'auto' }}
+        run: |
+          mode="$REQUESTED"
+          if [ "$mode" = "auto" ]; then
+            if [ "${{ github.event_name }}" != "pull_request" ] && [ "$HAS_KEY" = "true" ]; then mode=live; else mode=mock; fi
+          fi
+          if [ "$mode" = "live" ] && [ "$HAS_KEY" != "true" ]; then
+            echo "::error::live mode requested but ANTHROPIC_API_KEY secret is not set"; exit 1
+          fi
+          publish=false
+          if [ "${{ github.event_name }}" != "pull_request" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then publish=true; fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "Eval mode: $mode (publish dashboard: $publish)"
+
+      - name: Fetch previous results from the dashboard (baseline + history)
+        run: |
+          mkdir -p prev
+          curl -fsSL "${PAGES_URL}data/latest.json"  -o prev/latest.json  || echo "no baseline yet"
+          curl -fsSL "${PAGES_URL}data/history.json" -o prev/history.json || echo "[]" > prev/history.json
+
+      - name: Run DeepEval suite
+        id: eval
+        env:
+          COSTWISE_MODE: ${{ steps.mode.outputs.mode }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          COSTWISE_JUDGE_MODEL: ${{ vars.COSTWISE_JUDGE_MODEL || 'claude-sonnet-5-5' }}
+          EVAL_MIN_PASS_RATE: ${{ steps.mode.outputs.mode == 'live' && '0.8' || '1.0' }}
+        run: |
+          set +e
+          python evals/run_evals.py --baseline prev/latest.json
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Job summary
+        if: always() && hashFiles('results/latest.json') != ''
+        run: python evals/summary_md.py results/latest.json "$PAGES_URL" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('results/latest.json') != ''
+        with:
+          name: eval-results-${{ steps.mode.outputs.mode }}
+          path: results/
+
+      - name: Build dashboard
+        if: steps.mode.outputs.publish == 'true' && hashFiles('results/latest.json') != ''
+        run: python dashboard/build.py --latest results/latest.json --history-in prev/history.json --out site
+
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.mode.outputs.publish == 'true' && hashFiles('site/index.html') != ''
+        with:
+          path: site
+
+      - name: Enforce eval gate
+        if: steps.eval.outputs.exit_code != '0'
+        run: |
+          echo "::error::Eval gate failed (see job summary)"
+          exit 1
+
+  deploy-dashboard:
+    needs: evals
+    # Publish even when the gate fails, so the dashboard shows the regression.
+    if: always() && needs.evals.outputs.publish == 'true' && needs.evals.result != 'cancelled'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

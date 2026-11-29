@@ -1,0 +1,59 @@
+# Model catalog for the gateway's cost-based router.
+#
+# tier: capability tier (1 = fast/cheap, 2 = balanced, 3 = frontier).
+#       The router picks the CHEAPEST model whose tier >= the tier a request needs.
+# price_in / price_out: USD per 1M tokens. Verify against your provider's pricing
+#       page before relying on cost numbers (prices below: Anthropic list prices,
+#       Nov 2026, prompts <= 100K tokens).
+# provider: key into `providers:` below.
+#
+# Any OpenAI-compatible endpoint works (OpenAI, Anthropic's OpenAI-compatible
+# endpoint, Groq, Together, vLLM, Ollama...). Add a provider + models and the
+# router will consider them automatically.
+
+providers:
+  anthropic:
+    base_url: https://api.anthropic.com/v1
+    api_key_env: ANTHROPIC_API_KEY
+  openai:
+    base_url: https://api.openai.com/v1
+    api_key_env: OPENAI_API_KEY
+
+models:
+  - id: claude-haiku-5-5
+    provider: anthropic
+    tier: 1
+    price_in: 0.10
+    price_out: 0.50
+    context_window: 200000
+    supports_tools: true
+
+  - id: claude-sonnet-5-5
+    provider: anthropic
+    tier: 2
+    price_in: 2.00
+    price_out: 10.00
+    context_window: 1000000
+    supports_tools: true
+
+  - id: claude-opus-5-5
+    provider: anthropic
+    tier: 3
+    price_in: 4.00
+    price_out: 20.00
+    context_window: 1000000
+    supports_tools: true
+
+# Routing policy knobs.
+routing:
+  # Expected completion length used to estimate cost before the call is made.
+  expected_output_tokens: 400
+  # Hard ceiling per request (USD). Requests whose cheapest eligible model would
+  # exceed this are downgraded to the cheapest model that fits, or rejected.
+  max_cost_per_request_usd: 0.25
+  # Daily spend cap across the gateway (USD). Above 80% of it, the router only
+  # uses tier-1 models; at 100% it returns HTTP 429.
+  daily_budget_usd: 20.00
+  # Circuit breaker: after N consecutive failures a model is skipped for cooldown_s.
+  breaker_failures: 3
+  breaker_cooldown_s: 60

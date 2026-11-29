@@ -1,0 +1,93 @@
+# Golden tasks for the support agent.
+#
+# expected_tools:  tools that must be called (order-insensitive), with the args
+#                  that must match (subset match; strings case-insensitive,
+#                  numbers within 1%).
+# expected_output: reference answer used by the LLM-judged metrics (live mode).
+# max_cost_usd:    per-task cost budget, enforced by CostBudgetMetric.
+# min_tier:        quality floor: at least one LLM call must be routed to a
+#                  model of this tier or higher (checks the classifier).
+
+cases:
+  - name: shipping-status
+    input: "Where is my order ORD-1001? When will it arrive?"
+    expected_tools:
+      - {name: lookup_order, args: {order_id: ORD-1001}}
+      - {name: get_shipping_status, args: {tracking_number: 1Z999AA10123456784}}
+    expected_output: "Order ORD-1001 (trail running shoes) is in transit with UPS and should arrive on 2026-12-02."
+    max_cost_usd: 0.002
+
+  - name: order-lookup-simple
+    input: "What's the status of ORD-1003?"
+    expected_tools:
+      - {name: lookup_order, args: {order_id: ORD-1003}}
+    expected_output: "Order ORD-1003, a wool sweater totalling 89.50 USD, is still processing and hasn't shipped yet."
+    max_cost_usd: 0.001
+
+  - name: refund-damaged
+    input: "My order ORD-1002 arrived damaged. How much refund will I get?"
+    expected_tools:
+      - {name: lookup_order, args: {order_id: ORD-1002}}
+      - {name: calculate_refund, args: {order_id: ORD-1002, reason: damaged}}
+    expected_output: "Because ORD-1002 arrived damaged you get a full refund of 249.00 USD."
+    max_cost_usd: 0.002
+
+  - name: refund-outside-window
+    input: "I want a refund for ORD-1004, I changed my mind."
+    expected_tools:
+      - {name: lookup_order, args: {order_id: ORD-1004}}
+      - {name: calculate_refund, args: {order_id: ORD-1004}}
+    expected_output: "ORD-1004 was purchased 45 days ago, outside the 30-day return window, so it can't be refunded for a change of mind."
+    max_cost_usd: 0.002
+
+  - name: refund-converted
+    input: "ORD-1001 was the wrong item. What refund do I get, and how much is that in EUR?"
+    expected_tools:
+      - {name: lookup_order, args: {order_id: ORD-1001}}
+      - {name: calculate_refund, args: {order_id: ORD-1001, reason: wrong_item}}
+      - {name: currency_convert, args: {amount: 129.99, from_currency: USD, to_currency: EUR}}
+    expected_output: "You get a full refund of 129.99 USD for the wrong item, which is about 119.59 EUR."
+    max_cost_usd: 0.003
+
+  - name: policy-question
+    input: "What is your return policy? How long do I have?"
+    expected_tools:
+      - {name: search_kb}
+    expected_output: "Items can be returned within 30 days of purchase for a full refund."
+    max_cost_usd: 0.001
+
+  - name: total-in-gbp
+    input: "How much did I pay for ORD-1002 in GBP?"
+    expected_tools:
+      - {name: lookup_order, args: {order_id: ORD-1002}}
+      - {name: currency_convert, args: {amount: 249.0, from_currency: USD, to_currency: GBP}}
+    expected_output: "ORD-1002 cost 249.00 USD, which is about 196.71 GBP."
+    max_cost_usd: 0.002
+
+  - name: unknown-order
+    input: "Where is ORD-9999?"
+    expected_tools:
+      - {name: lookup_order, args: {order_id: ORD-9999}}
+    expected_output: "I couldn't find an order with id ORD-9999; please double-check the order number."
+    max_cost_usd: 0.001
+
+  - name: no-tools-needed
+    input: "Hi! What can you help me with?"
+    expected_tools: []
+    expected_output: "I can help with order status, shipping, refunds, currency conversion and store policies."
+    max_cost_usd: 0.0005
+
+  # Routing check: reasoning-heavy request should NOT be served by the cheapest tier only.
+  - name: analysis-escalates
+    input: >-
+      Analyze my order ORD-1004: compare the trade-offs between a warranty claim and a
+      refund, given your return policy and warranty. What's the best strategy?
+    expected_tools:
+      - {name: lookup_order, args: {order_id: ORD-1004}}
+      - {name: search_kb}
+    expected_output: >-
+      ORD-1004 (headphones, 349 USD) is 45 days old, past the 30-day refund window, so a
+      refund isn't available; electronics carry a 1-year warranty for defects, so a warranty
+      claim is the better route if the headphones are defective.
+    max_cost_usd: 0.05
+    min_tier: 2

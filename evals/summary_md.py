@@ -1,0 +1,48 @@
+"""Render results/latest.json as Markdown (for $GITHUB_STEP_SUMMARY or PR comments)."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+
+def render(run: dict, dashboard_url: str | None = None) -> str:
+    s = run["summary"]
+    gate = run.get("gate", {})
+    icon = "✅" if gate.get("passed", True) else "❌"
+    lines = [
+        f"## {icon} Agent evals · {run['mode']} mode · `{run['git_sha']}`",
+        "",
+        "| Pass rate | Avg cost / task | Total cost | Saved vs. always-frontier | LLM calls |",
+        "|---|---|---|---|---|",
+        f"| **{s['pass_rate']:.0%}** ({s['passed']}/{s['cases']}) | ${s['avg_cost_per_case_usd']:.6f} "
+        f"| ${s['total_cost_usd']:.6f} | {s['savings_vs_frontier']:.0%} vs `{s['always_frontier_model']}` "
+        f"| {s['llm_calls']} |",
+        "",
+        "**Routing:** " + ", ".join(f"`{m}` × {n}" for m, n in sorted(s["routing"].items())),
+        "",
+        "| Metric | Pass rate |",
+        "|---|---|",
+        *[f"| {k} | {v:.0%} |" for k, v in s["metric_pass_rates"].items()],
+        "",
+    ]
+    for f in gate.get("failures", []):
+        lines.append(f"> **Gate failed:** {f}")
+    failed = [c for c in run["cases"] if not c["passed"]]
+    if failed:
+        lines += ["", "### Failing tasks", "", "| Task | Metric | Reason |", "|---|---|---|"]
+        for c in failed:
+            for m in c["metrics"]:
+                if not m["success"]:
+                    reason = (m.get("reason") or m.get("error") or "").replace("\n", " ").replace("|", "/")[:200]
+                    lines.append(f"| `{c['name']}` | {m['name']} | {reason} |")
+    if dashboard_url:
+        lines += ["", f"[Open dashboard]({dashboard_url})"]
+    return "\n".join(lines) + "\n"
+
+
+if __name__ == "__main__":
+    path = sys.argv[1] if len(sys.argv) > 1 else "results/latest.json"
+    url = sys.argv[2] if len(sys.argv) > 2 else None
+    print(render(json.loads(Path(path).read_text()), url))
