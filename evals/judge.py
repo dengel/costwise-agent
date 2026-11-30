@@ -34,6 +34,7 @@ class GatewayJudge(DeepEvalBaseLLM):
         self._app = app
         self._base_url = base_url or os.environ.get("GATEWAY_URL", "http://localhost:4000")
         self.total_cost_usd = 0.0
+        self.calls = 0  # chat completions sent to the gateway (judge spend driver)
         self.format_retries = 0  # malformed JSON replies that a re-ask fixed
         self.format_failures = 0  # replies still malformed after MAX_FORMAT_RETRIES
         super().__init__(self._model_id)
@@ -52,6 +53,7 @@ class GatewayJudge(DeepEvalBaseLLM):
         return httpx.AsyncClient(base_url=self._base_url, timeout=180)
 
     async def _complete(self, messages: list[dict]) -> str:
+        self.calls += 1
         async with self._client() as c:
             r = await c.post(
                 "/v1/chat/completions",

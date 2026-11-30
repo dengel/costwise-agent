@@ -88,9 +88,12 @@ jobs:
           EVAL_MIN_PASS_RATE: ${{ steps.mode.outputs.mode == 'live' && '0.8' || '1.0' }}
           # Weekly run: 3 trials per task (majority vote) to separate drift from noise; ~3x the cost.
           TRIALS: ${{ github.event_name == 'schedule' && '3' || '1' }}
+          # LLM-judged metrics (the main spend) only on main/schedule/manual; PRs get deterministic ones.
+          JUDGE: ${{ github.event_name == 'pull_request' && '--no-judge' || '--judge' }}
         run: |
           set +e
-          python evals/run_evals.py --baseline "prev/${{ steps.mode.outputs.mode }}/latest.json" --trials "$TRIALS"
+          python evals/run_evals.py --baseline "prev/${{ steps.mode.outputs.mode }}/latest.json" --trials "$TRIALS" \
+            "$JUDGE" --judge-cache-in "prev/${{ steps.mode.outputs.mode }}/judge-cache.json"
           echo "exit_code=$?" >> "$GITHUB_OUTPUT"
 
       - name: Job summary
@@ -112,7 +115,8 @@ jobs:
           COSTWISE_MODE: mock
         run: |
           evals/fetch_baseline.sh mock prev/mock
-          python evals/run_evals.py --out results-mock/latest.json --baseline prev/mock/latest.json --min-pass-rate 0 || true
+          python evals/run_evals.py --out results-mock/latest.json --baseline prev/mock/latest.json \
+            --min-pass-rate 0 --no-judge || true
 
       - uses: actions/upload-artifact@v4
         if: steps.mockbase.outcome == 'success' && hashFiles('results-mock/latest.json') != ''

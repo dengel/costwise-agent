@@ -37,6 +37,7 @@ from deepeval.metrics import GEval, ToolCorrectnessMetric  # noqa: E402
 from deepeval.test_case import LLMTestCase, SingleTurnParams, ToolCall  # noqa: E402
 from gate import case_hash, compare_costs, dataset_hash, format_report  # noqa: E402
 from judge import GatewayJudge  # noqa: E402
+from judge_cache import CachedJudgeMetric, JudgeCache  # noqa: E402
 from metrics import ArgumentMatchMetric, CostBudgetMetric, StepEfficiencyMetric, TierFloorMetric  # noqa: E402
 
 from costwise.agent.agent import Agent, AgentResult, gateway_client, mcp_session  # noqa: E402
@@ -98,24 +99,41 @@ def to_test_case(
     )
 
 
-def build_metrics(live: bool, judge: GatewayJudge, available_tools: list[ToolCall]) -> list:
+def build_metrics(
+    live: bool,
+    judge: GatewayJudge,
+    available_tools: list[ToolCall],
+    *,
+    judging: bool | None = None,
+    cache: JudgeCache | None = None,
+) -> list:
+    """Deterministic metrics always; LLM-judged ones only when `judging` (live by default).
+
+    Without judging, ToolCorrectness scores tool names only (no LLM tool-selection check).
+    With a cache, every judge-backed metric is wrapped so unchanged verdicts are reused.
+    """
+    judging = live if judging is None else judging
+
+    def cached(m):
+        return CachedJudgeMetric(m, cache) if cache is not None else m
+
+    tool_correctness = ToolCorrectnessMetric(
+        # It requires a model object at init; the judge is only called when judging, where
+        # available_tools enables DeepEval's LLM-judged tool-selection check on top.
+        threshold=0.7 if judging else 1.0,
+        model=judge,
+        available_tools=available_tools if judging else None,
+        include_reason=judging,
+        async_mode=False,
+    )
     deterministic = [
-        # Scores tool *names* deterministically. It requires a model object at init; the
-        # judge is only actually called in live mode, where available_tools enables
-        # DeepEval's LLM-judged tool-selection check on top.
-        ToolCorrectnessMetric(
-            threshold=1.0 if not live else 0.7,
-            model=judge,
-            available_tools=available_tools if live else None,
-            include_reason=live,
-            async_mode=False,
-        ),
+        cached(tool_correctness) if judging else tool_correctness,
         ArgumentMatchMetric(),
         CostBudgetMetric(),
         TierFloorMetric(),
         StepEfficiencyMetric(),
     ]
-    if not live:
+    if not judging:
         return deterministic
     judged = [
         GEval(
@@ -143,12 +161,23 @@ def build_metrics(live: bool, judge: GatewayJudge, available_tools: list[ToolCal
             threshold=0.7,
         ),
     ]
-    return deterministic + judged
+    return deterministic + [cached(m) for m in judged]
 
 
-def metric_rows(test_result) -> list[dict]:
-    return [
-        {
+def run_evaluation_for_test(test_cases: list[LLMTestCase], metrics: list):
+    """evaluate() as the live suite runs it (async), without the agent; used by tests."""
+    return evaluate(
+        test_cases=test_cases,
+        metrics=metrics,
+        async_config=AsyncConfig(run_async=True, max_concurrent=4),
+        display_config=DisplayConfig(print_results=False, show_indicator=False),
+    )
+
+
+def metric_rows(test_result, cached: set[tuple[str, str]] | None = None) -> list[dict]:
+    rows = []
+    for md in test_result.metrics_data or []:
+        row = {
             "name": md.name,
             "score": md.score,
             "threshold": md.threshold,
@@ -156,8 +185,10 @@ def metric_rows(test_result) -> list[dict]:
             "reason": md.reason,
             "error": md.error,
         }
-        for md in test_result.metrics_data or []
-    ]
+        if cached is not None and (test_result.name, md.name) in cached:
+            row["cached"] = True
+        rows.append(row)
+    return rows
 
 
 def aggregate_case(case: dict, trials: list[tuple[AgentResult, list[dict]]]) -> dict:
@@ -190,6 +221,7 @@ def aggregate_case(case: dict, trials: list[tuple[AgentResult, list[dict]]]) -> 
                 "reason": why["reason"],
                 "error": why["error"],
                 **({"trial_scores": [r["score"] for r in per_trial]} if n > 1 else {}),
+                **({"cached": True} if all(r.get("cached") for r in per_trial) else {}),
             }
         )
 
@@ -228,6 +260,14 @@ def main() -> int:
         help="allowed rise in summed cost of matched tasks (fraction)",
     )
     ap.add_argument("--trials", type=int, default=1, help="run each task N times; majority decides pass/fail")
+    ap.add_argument(
+        "--judge",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="run LLM-judged metrics (default: on in live mode; needs live mode)",
+    )
+    ap.add_argument("--judge-cache-in", help="judge-cache.json from a previous run to reuse verdicts from")
+    ap.add_argument("--judge-cache-out", help="where to write the cache (default: next to --out)")
     args = ap.parse_args()
     if args.trials < 1:
         ap.error("--trials must be >= 1")
@@ -236,6 +276,11 @@ def main() -> int:
     cases = yaml.safe_load(Path(args.dataset).read_text())["cases"]
     app = create_app()
     judge = GatewayJudge(app=app)
+    judging = live if args.judge is None else args.judge
+    if judging and not live:
+        print("--judge needs live mode (mock has no model to judge with): judged metrics skipped")
+        judging = False
+    cache = JudgeCache.load(args.judge_cache_in) if judging else None
 
     t0 = time.perf_counter()
     trial_results: list[list[AgentResult]] = []
@@ -254,7 +299,7 @@ def main() -> int:
         for t, results in enumerate(trial_results)
         for c, r in zip(cases, results, strict=True)
     ]
-    metrics = build_metrics(live, judge, available_tools)
+    metrics = build_metrics(live, judge, available_tools, judging=judging, cache=cache)
     evaluation = evaluate(
         test_cases=test_cases,
         metrics=metrics,
@@ -265,7 +310,10 @@ def main() -> int:
     by_name = {tr.name: tr for tr in evaluation.test_results}
     case_rows, metric_totals = [], {}
     for i, case in enumerate(cases):
-        trials = [(trial_results[t][i], metric_rows(by_name[tc_name(case, t)])) for t in range(n_trials)]
+        trials = [
+            (trial_results[t][i], metric_rows(by_name[tc_name(case, t)], cache.hits if cache else None))
+            for t in range(n_trials)
+        ]
         row = aggregate_case(case, trials)
         for m in row["metrics"]:
             tot = metric_totals.setdefault(m["name"], [0, 0])
@@ -300,6 +348,9 @@ def main() -> int:
         "always_frontier_model": priciest.id,
         "savings_vs_frontier": round(1 - total_cost / priciest.cost(in_tok, out_tok), 4) if in_tok else 0,
         "judge_cost_usd": round(judge.total_cost_usd, 8),
+        "judge_calls": judge.calls,
+        "judge_cache_hits": len(cache.hits) if cache else 0,
+        "judge_cache_lookups": cache.lookups if cache else 0,
         "avg_latency_s": round(statistics.fmean(c["latency_s"] for c in case_rows), 3),
         "agent_wall_s": round(agent_wall, 2),
         "trials": n_trials,
@@ -316,7 +367,7 @@ def main() -> int:
         "ref": os.environ.get("GITHUB_REF_NAME", "local"),
         "mode": "live" if live else "mock",
         "dataset_hash": dataset_hash(cases),
-        "judge_model": judge.get_model_name() if live else None,
+        "judge_model": judge.get_model_name() if judging else None,
         "summary": summary,
         "cases": case_rows,
     }
@@ -345,6 +396,9 @@ def main() -> int:
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(run, indent=2, default=str))
+    if cache is not None:
+        cache.dump(args.judge_cache_out or out.parent / "judge-cache.json")
+        print(f"judge: {judge.calls} calls, ${judge.total_cost_usd:.4f}, cache {len(cache.hits)}/{cache.lookups} hits")
 
     print(f"\n{'case':<30}{'pass':<14}{'cost $':>12}  models")
     for c in case_rows:

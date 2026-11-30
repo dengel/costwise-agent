@@ -7,6 +7,18 @@ import sys
 from pathlib import Path
 
 
+def judge_line(run: dict) -> str:
+    s = run["summary"]
+    if not run.get("judge_model"):
+        return "**Judge:** off (deterministic metrics only)."
+    look, hits = s.get("judge_cache_lookups", 0), s.get("judge_cache_hits", 0)
+    rate = f"{hits / look:.0%}" if look else "n/a"
+    return (
+        f"**Judge:** `{run['judge_model']}`, {s.get('judge_calls', '?')} calls, "
+        f"${s['judge_cost_usd']:.4f}, cache hits {hits}/{look} ({rate})."
+    )
+
+
 def cost_section(report: dict | None) -> list[str]:
     if not report:
         return ["", "### Cost vs baseline", "", "_No baseline in the same mode: cost gate skipped._"]
@@ -40,6 +52,8 @@ def render(run: dict, dashboard_url: str | None = None) -> str:
         f"| {s['llm_calls']} |",
         "",
         "**Routing:** " + ", ".join(f"`{m}` × {n}" for m, n in sorted(s["routing"].items())),
+        "",
+        judge_line(run),
         "",
         "| Metric | Pass rate |",
         "|---|---|",
