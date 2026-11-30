@@ -10,7 +10,7 @@
 Most agent demos call one hard-coded frontier model and are checked by eyeballing a few outputs. This repo shows the production pattern instead:
 
 - **Gateway, not SDK calls.** The agent never talks to a provider. Every LLM call goes to an OpenAI-compatible gateway with `model="auto"`. The gateway decides which model serves the call, enforces budgets, falls back on errors, and records what each call cost.
-- **Cost-based routing.** Each request gets the *cheapest* model that clears the capability bar it needs. On the golden set, that comes to about **89% less** than sending every call to the frontier model, with no loss in pass rate.
+- **Cost-based routing.** Each request gets the *cheapest* model that clears the capability bar it needs. On the golden set, that comes to about **96% less** than sending every call to the frontier model, with no loss in pass rate. Models from different providers compete on price: OpenAI's `gpt-6.1-terra` currently wins tier 2.
 - **MCP for tools.** Tools sit in an MCP server (stdio). The agent finds them at runtime, so you can swap the toolset without touching the agent.
 - **Evals as a CI gate.** A DeepEval suite runs on every PR and blocks a merge if quality drops *or* cost per task rises more than 25%. It runs offline with no keys on PRs, and against real models on `main` and on a weekly schedule.
 - **Dashboard.** Pass rate and cost per task over time, routing mix, per-metric and per-task results. It's a static page on GitHub Pages, rebuilt by every run on `main`.
@@ -26,25 +26,26 @@ flowchart LR
   E -. judge calls, pinned model .-> G
   G --> R{Cost router}
   R -->|tier 1| H[claude-haiku-5-5]
-  R -->|tier 2| S[claude-sonnet-5-5]
+  R -->|tier 2| T[gpt-6.1-terra]
+  R -.->|tier 2 fallback| S[claude-sonnet-5-5]
   R -->|tier 3| O[claude-opus-5-5]
   G --> L[(Spend ledger)]
 ```
 
 ## Results
 
-The latest live run on `main` (30 Nov 2026, commit `1ccf724`), against real Claude models with a Sonnet judge. Current numbers and history are on the [dashboard](https://dengel.github.io/costwise-agent/).
+The latest live run on `main` (30 Nov 2026, commit `dcc6424`), against real Anthropic and OpenAI models with a Sonnet judge. Current numbers and history are on the [dashboard](https://dengel.github.io/costwise-agent/).
 
 | | |
 |---|---|
-| Golden-set pass rate | **9/10** (gate: 80%) |
-| Agent cost, all 10 tasks | **$0.022** ($0.0022 per task) |
-| Same tokens on `claude-opus-5-5` | $0.206, so routing saves **89%** |
-| Routing mix | 22 Haiku calls, 3 Sonnet, 0 Opus |
+| Golden-set pass rate | **10/10** (gate: 80%) |
+| Agent cost, all 10 tasks | **$0.0078** ($0.00078 per task) |
+| Same tokens on `claude-opus-5-5` | $0.191, so routing saves **96%** |
+| Routing mix | 23 Haiku calls, 3 `gpt-6.1-terra`, 0 Sonnet, 0 Opus |
 | Judge cost | $0.19 per run |
-| Avg latency | 2.9 s per task |
+| Avg latency | 2.6 s per task |
 
-Live runs aren't deterministic, because Claude 5.5 models don't accept `temperature`. Recent runs on this commit's code scored 9/10 or 10/10; the misses are single tasks whose tool or judge scores land just under threshold.
+Live runs aren't deterministic, because Claude 5.5 models don't accept `temperature`. The last seven runs on `main` scored 9/10 or 10/10; the misses are single tasks whose tool or judge scores land just under threshold. The judge is now nearly all of a live run's cost: a [Haiku judge experiment](https://github.com/dengel/costwise-agent/pull/6) was 95% cheaper but too noisy to gate on.
 
 ## Quickstart
 
@@ -64,6 +65,7 @@ Live mode, with real models:
 
 ```bash
 export ANTHROPIC_API_KEY=...
+export OPENAI_API_KEY=...                      # optional: without it, OpenAI models are skipped
 export COSTWISE_MODE=live
 make gateway                                   # :4000, OpenAI-compatible
 costwise-agent "My order ORD-1002 arrived damaged. What refund do I get?"
@@ -95,7 +97,7 @@ Any OpenAI client works against the gateway: point `base_url` at `http://localho
 - circuit-breaker thresholds
 - model prices
 
-Add any OpenAI-compatible provider (OpenAI, Groq, vLLM, Ollama…) as a `providers:` entry and the router considers it right away.
+Add any OpenAI-compatible provider (OpenAI, Groq, vLLM, Ollama…) as a `providers:` entry and the router considers it right away. A model's `params:` are merged into every request to it, for provider-specific knobs. The OpenAI models set `reasoning_effort: none`, because Chat Completions rejects function tools with reasoning on.
 
 Every response carries the routing decision:
 
@@ -148,7 +150,7 @@ The weekly run catches provider-side drift even when the code hasn't changed. Th
 
 **One-time setup after you push:**
 1. **Settings → Pages → Source: GitHub Actions.**
-2. **Settings → Secrets and variables → Actions:** add `ANTHROPIC_API_KEY` (optional; without it everything runs in mock mode). You can also add the variable `COSTWISE_JUDGE_MODEL`.
+2. **Settings → Secrets and variables → Actions:** add `ANTHROPIC_API_KEY` (optional; without it everything runs in mock mode) and `OPENAI_API_KEY` (optional; without it the router skips OpenAI models). You can also add the variable `COSTWISE_JUDGE_MODEL`.
 3. Push to `main`. The dashboard appears at `https://<you>.github.io/<repo>/`.
 
 ## Layout
