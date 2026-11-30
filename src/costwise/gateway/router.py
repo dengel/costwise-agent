@@ -119,7 +119,8 @@ def classify(messages: list[dict], tools: list[dict] | None = None) -> Classific
         "reasoning_keywords": min(1, sum(1 for r in _REASONING_RE if r.search(text))),
         "multi_ask": int(text.count("?") >= 3),
     }
-    tier = max(1, min(3, 1 + sum(signals.values())))
+    # EXPERIMENT: aggressive. A request needs two signals, not one, to leave tier 1.
+    tier = max(1, min(3, sum(signals.values())))
     return Classification(tier=tier, signals=signals, input_tokens_est=tokens)
 
 
