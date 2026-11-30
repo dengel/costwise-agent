@@ -199,6 +199,8 @@ def main() -> int:
                 "llm_calls": len(res.steps),
                 "models": res.models_used,
                 "tools_called": [{"name": t.name, "arguments": t.arguments} for t in res.tool_calls],
+                # Models that failed before the one that served the call (gateway fallback chain).
+                "fallback_errors": [e for s in res.steps for e in s.get("fallback_errors") or []],
                 "expected_tools": [t["name"] for t in case.get("expected_tools") or []],
                 "metrics": mrows,
             }
