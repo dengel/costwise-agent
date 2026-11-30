@@ -8,6 +8,7 @@ name: Agent evals
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md"] # doc-only pushes don't need a ~$0.21 live run
   pull_request:
   schedule:
     - cron: "17 9 * * 1" # Mondays 09:17 UTC: catches provider/model drift
