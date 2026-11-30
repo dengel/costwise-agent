@@ -40,7 +40,7 @@ class ProviderClient:
             return mock_completion(model.id, body)
 
         prov = self.catalog.providers[model.provider]
-        payload = {**body, "model": model.id, "stream": False}
+        payload = {**body, **model.params, "model": model.id, "stream": False}
         try:
             r = await self._http().post(
                 f"{prov.base_url.rstrip('/')}/chat/completions",

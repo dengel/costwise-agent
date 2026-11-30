@@ -31,6 +31,8 @@ class ModelSpec:
     price_out: float  # USD per 1M output tokens
     context_window: int = 128_000
     supports_tools: bool = True
+    # Extra fields merged into every request to this model (provider-specific knobs).
+    params: dict = field(default_factory=dict, hash=False, compare=False)
 
     def cost(self, input_tokens: int, output_tokens: int) -> float:
         return (input_tokens * self.price_in + output_tokens * self.price_out) / 1_000_000
