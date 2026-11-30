@@ -39,8 +39,8 @@ jobs:
     outputs:
       publish: ${{ steps.mode.outputs.publish }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -100,7 +100,7 @@ jobs:
         if: always() && hashFiles('results/latest.json') != ''
         run: python evals/summary_md.py results/latest.json "$PAGES_URL" >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always() && hashFiles('results/latest.json') != ''
         with:
           name: eval-results-${{ steps.mode.outputs.mode }}
@@ -118,7 +118,7 @@ jobs:
           python evals/run_evals.py --out results-mock/latest.json --baseline prev/mock/latest.json \
             --min-pass-rate 0 --no-judge || true
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.mockbase.outcome == 'success' && hashFiles('results-mock/latest.json') != ''
         with:
           name: eval-results-mock
@@ -130,7 +130,7 @@ jobs:
           python dashboard/build.py --latest results/latest.json --history-in prev/history.json
           --experiments-in prev/experiments.json --out site
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         if: steps.mode.outputs.publish == 'true' && hashFiles('site/index.html') != ''
         with:
           path: site
@@ -154,4 +154,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
