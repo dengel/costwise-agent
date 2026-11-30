@@ -30,7 +30,7 @@ sys.path.insert(0, str(ROOT / "evals"))
 os.environ.setdefault("DEEPEVAL_TELEMETRY_OPT_OUT", "1")
 
 from deepeval import evaluate  # noqa: E402
-from deepeval.evaluate.configs import AsyncConfig, DisplayConfig  # noqa: E402
+from deepeval.evaluate.configs import AsyncConfig, DisplayConfig, ErrorConfig  # noqa: E402
 from deepeval.metrics import GEval, ToolCorrectnessMetric  # noqa: E402
 from deepeval.test_case import LLMTestCase, SingleTurnParams, ToolCall  # noqa: E402
 from judge import GatewayJudge  # noqa: E402
@@ -169,12 +169,13 @@ def main() -> int:
     return finish(run, args)
 
 
-def run_evaluation(test_cases: list[LLMTestCase], metrics: list, live: bool):
+def run_evaluation(test_cases: list[LLMTestCase], metrics: list, live: bool, *, ignore_errors: bool = False):
     return evaluate(
         test_cases=test_cases,
         metrics=metrics,
         async_config=AsyncConfig(run_async=live, max_concurrent=4),
         display_config=DisplayConfig(print_results=False, show_indicator=False),
+        error_config=ErrorConfig(ignore_errors=ignore_errors),
     )
 
 

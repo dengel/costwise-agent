@@ -113,7 +113,10 @@ def main() -> int:
     setups: dict[str, tuple[GatewayJudge, object]] = {}
     for label, model in (("sonnet", "claude-sonnet-5-5"), ("haiku", "claude-haiku-5-5")):
         j = GatewayJudge(model, app=app)
-        setups[label] = (j, run_evaluation(test_cases, judged_only(build_metrics(True, j, available_tools)), True))
+        setups[label] = (
+            j,
+            run_evaluation(test_cases, judged_only(build_metrics(True, j, available_tools)), True, ignore_errors=True),
+        )
         print(f"{label}: judge ${j.total_cost_usd:.4f}")
 
     # Primary run: full metric set with the strict Haiku judge (repeat #1).
@@ -121,11 +124,11 @@ def main() -> int:
     deterministic = [
         m for m in build_metrics(True, primary_judge, available_tools) if getattr(m, "name", None) not in JUDGED
     ]
-    primary_eval = run_evaluation(test_cases, deterministic + strict_metrics(primary_judge), True)
+    primary_eval = run_evaluation(test_cases, deterministic + strict_metrics(primary_judge), True, ignore_errors=True)
     setups["haiku-strict #1"] = (primary_judge, primary_eval)
     for i in range(2, REPEATS + 1):
         j = GatewayJudge("claude-haiku-5-5", app=app)
-        setups[f"haiku-strict #{i}"] = (j, run_evaluation(test_cases, strict_metrics(j), True))
+        setups[f"haiku-strict #{i}"] = (j, run_evaluation(test_cases, strict_metrics(j), True, ignore_errors=True))
     for label, (j, _) in setups.items():
         print(f"{label}: judge ${j.total_cost_usd:.4f}")
 
@@ -142,10 +145,13 @@ def main() -> int:
         common = [k for k in keys if k in s]
         agree = sum(s[k][1] == ref[k][1] for k in common)
         diffs = [abs(s[k][0] - ref[k][0]) for k in common if s[k][0] is not None and ref[k][0] is not None]
+        j = setups[label][0]
+        errored = sum(s[k][0] is None for k in common)
         agree_rows.append(
             [
                 label,
-                f"${setups[label][0].total_cost_usd:.4f}",
+                f"${j.total_cost_usd:.4f}",
+                f"{j.format_retries} / {j.format_failures} / {errored}",
                 f"{agree}/{len(common)}",
                 f"{sum(diffs) / max(1, len(diffs)):.2f}",
                 f"{case_pass_rate(s):.0%}",
@@ -187,7 +193,14 @@ def main() -> int:
         "tables": [
             {
                 "title": "Judge setups vs. the Sonnet reference",
-                "columns": ["Setup", "Judge $", "Verdicts agreeing with Sonnet", "Mean |score diff|", "Tasks passing"],
+                "columns": [
+                    "Setup",
+                    "Judge $",
+                    "JSON re-asks / still bad / errored verdicts",
+                    "Verdicts agreeing with Sonnet",
+                    "Mean |score diff|",
+                    "Tasks passing",
+                ],
                 "rows": agree_rows,
             },
             {
