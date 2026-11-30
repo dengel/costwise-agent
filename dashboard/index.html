@@ -259,7 +259,8 @@ function render(mode) {
         ? fails.map((m) => `<div><b>${esc(m.name)}</b> ${m.score != null ? `(${(+m.score).toFixed(2)})` : ""}: ${esc(m.reason || m.error)}</div>`).join("")
         : `<span class="muted">${esc(c.answer)}</span>`;
       return `<tr><td><b>${esc(c.name)}</b><div class="muted">${esc(c.input)}</div></td>
-        <td><span class="status ${c.passed ? "ok" : "fail"}">${c.passed ? ICON_OK + "Pass" : ICON_BAD + "Fail"}</span></td>
+        <td><span class="status ${c.passed ? "ok" : "fail"}">${c.passed ? ICON_OK + "Pass" : ICON_BAD + "Fail"}</span>${
+          (c.trials || 1) > 1 ? `<div class="muted">${c.trial_passed.filter(Boolean).length}/${c.trials} trials${c.flaky ? ' · <b>flaky</b>' : ""}</div>` : ""}</td>
         <td class="num">${usd(c.cost_usd)}</td><td>${models}</td><td>${tools}</td><td class="answer">${body}</td></tr>`;
     }).join("");
   renderExperiments();

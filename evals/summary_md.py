@@ -46,6 +46,13 @@ def render(run: dict, dashboard_url: str | None = None) -> str:
         *[f"| {k} | {v:.0%} |" for k, v in s["metric_pass_rates"].items()],
         "",
     ]
+    if s.get("trials", 1) > 1:
+        flaky = s.get("flaky") or []
+        lines.append(
+            f"**Trials:** {s['trials']} per task, majority decides. "
+            + (f"**Flaky** (trials disagreed): {', '.join(f'`{n}`' for n in flaky)}" if flaky else "No flaky tasks.")
+        )
+        lines.append("")
     for f in gate.get("failures", []):
         lines.append(f"> **Gate failed:** {f}")
     lines += cost_section(run.get("cost_gate"))

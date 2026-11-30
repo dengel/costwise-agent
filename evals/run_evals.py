@@ -15,7 +15,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import os
+import statistics
 import subprocess
 import sys
 import time
@@ -64,7 +66,9 @@ async def run_agent(cases: list[dict], app) -> tuple[list[AgentResult], list[Too
     return results, available
 
 
-def to_test_case(case: dict, res: AgentResult, tool_docs: dict[str, str] | None = None) -> LLMTestCase:
+def to_test_case(
+    case: dict, res: AgentResult, tool_docs: dict[str, str] | None = None, test_name: str | None = None
+) -> LLMTestCase:
     tool_context = [
         f"{t.name}({json.dumps(t.arguments)}) -> {json.dumps(t.output, default=str)}" for t in res.tool_calls
     ]
@@ -73,7 +77,7 @@ def to_test_case(case: dict, res: AgentResult, tool_docs: dict[str, str] | None 
         if (tool_docs or {}).get(name):
             tool_context.append(f"tool description of {name}: {tool_docs[name]}")
     return LLMTestCase(
-        name=case["name"],
+        name=test_name or case["name"],
         input=case["input"],
         actual_output=res.answer or "(no answer)",
         expected_output=case.get("expected_output"),
@@ -142,6 +146,75 @@ def build_metrics(live: bool, judge: GatewayJudge, available_tools: list[ToolCal
     return deterministic + judged
 
 
+def metric_rows(test_result) -> list[dict]:
+    return [
+        {
+            "name": md.name,
+            "score": md.score,
+            "threshold": md.threshold,
+            "success": bool(md.success),
+            "reason": md.reason,
+            "error": md.error,
+        }
+        for md in test_result.metrics_data or []
+    ]
+
+
+def aggregate_case(case: dict, trials: list[tuple[AgentResult, list[dict]]]) -> dict:
+    """Fold N trials of one task into one row.
+
+    Pass/fail: the task passes when at least ceil(N/2) trials pass every metric; each
+    metric's success uses the same majority rule. Displayed metric scores are the
+    median across trials. Cost, latency and LLM calls are per-trial averages, so an
+    N-trial run stays comparable with a 1-trial run. The answer and tools shown come
+    from the first trial whose outcome matches the majority.
+    """
+    n = len(trials)
+    need = math.ceil(n / 2)
+    trial_passed = [all(m["success"] for m in rows) for _, rows in trials]
+    passed = sum(trial_passed) >= need
+    rep_idx = next(i for i, p in enumerate(trial_passed) if p == passed)
+    rep_res, rep_rows = trials[rep_idx]
+
+    metrics = []
+    for i, m in enumerate(rep_rows):
+        per_trial = [rows[i] for _, rows in trials if i < len(rows) and rows[i]["name"] == m["name"]]
+        scores = [r["score"] for r in per_trial if r["score"] is not None]
+        ok = sum(r["success"] for r in per_trial) >= need
+        why = next((r for r in per_trial if r["success"] == ok), m)
+        metrics.append(
+            {
+                **m,
+                "score": statistics.median(scores) if scores else None,
+                "success": ok,
+                "reason": why["reason"],
+                "error": why["error"],
+                **({"trial_scores": [r["score"] for r in per_trial]} if n > 1 else {}),
+            }
+        )
+
+    results = [r for r, _ in trials]
+    return {
+        "name": case["name"],
+        "hash": case_hash(case),
+        "input": case["input"],
+        "answer": rep_res.answer,
+        "passed": passed,
+        "trials": n,
+        "trial_passed": trial_passed,
+        "flaky": len(set(trial_passed)) > 1,
+        "cost_usd": round(statistics.fmean(r.cost_usd for r in results), 8),
+        "latency_s": round(statistics.fmean(r.latency_s for r in results), 3),
+        "llm_calls": round(statistics.fmean(len(r.steps) for r in results), 2),
+        "models": rep_res.models_used,
+        "tools_called": [{"name": t.name, "arguments": t.arguments} for t in rep_res.tool_calls],
+        # Models that failed before the one that served the call (gateway fallback chain).
+        "fallback_errors": [e for r in results for s in r.steps for e in s.get("fallback_errors") or []],
+        "expected_tools": [t["name"] for t in case.get("expected_tools") or []],
+        "metrics": metrics,
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", default=str(ROOT / "evals" / "dataset.yaml"))
@@ -154,7 +227,10 @@ def main() -> int:
         default=0.25,
         help="allowed rise in summed cost of matched tasks (fraction)",
     )
+    ap.add_argument("--trials", type=int, default=1, help="run each task N times; majority decides pass/fail")
     args = ap.parse_args()
+    if args.trials < 1:
+        ap.error("--trials must be >= 1")
 
     live = not is_mock_mode()
     cases = yaml.safe_load(Path(args.dataset).read_text())["cases"]
@@ -162,11 +238,22 @@ def main() -> int:
     judge = GatewayJudge(app=app)
 
     t0 = time.perf_counter()
-    agent_results, available_tools = asyncio.run(run_agent(cases, app))
+    trial_results: list[list[AgentResult]] = []
+    for _ in range(args.trials):
+        results, available_tools = asyncio.run(run_agent(cases, app))
+        trial_results.append(results)
     agent_wall = time.perf_counter() - t0
+    n_trials = args.trials
+
+    def tc_name(case: dict, t: int) -> str:
+        return case["name"] if n_trials == 1 else f"{case['name']}#{t + 1}"
 
     tool_docs = {t.name: t.description or "" for t in available_tools}
-    test_cases = [to_test_case(c, r, tool_docs) for c, r in zip(cases, agent_results, strict=True)]
+    test_cases = [
+        to_test_case(c, r, tool_docs, test_name=tc_name(c, t))
+        for t, results in enumerate(trial_results)
+        for c, r in zip(cases, results, strict=True)
+    ]
     metrics = build_metrics(live, judge, available_tools)
     evaluation = evaluate(
         test_cases=test_cases,
@@ -177,55 +264,31 @@ def main() -> int:
 
     by_name = {tr.name: tr for tr in evaluation.test_results}
     case_rows, metric_totals = [], {}
-    for case, res, tc in zip(cases, agent_results, test_cases, strict=True):
-        tr = by_name[tc.name]
-        mrows = []
-        for md in tr.metrics_data or []:
-            mrows.append(
-                {
-                    "name": md.name,
-                    "score": md.score,
-                    "threshold": md.threshold,
-                    "success": bool(md.success),
-                    "reason": md.reason,
-                    "error": md.error,
-                }
-            )
-            t = metric_totals.setdefault(md.name, [0, 0])
-            t[0] += int(bool(md.success))
-            t[1] += 1
-        case_rows.append(
-            {
-                "name": case["name"],
-                "hash": case_hash(case),
-                "input": case["input"],
-                "answer": res.answer,
-                "passed": all(m["success"] for m in mrows),
-                "cost_usd": round(res.cost_usd, 8),
-                "latency_s": round(res.latency_s, 3),
-                "llm_calls": len(res.steps),
-                "models": res.models_used,
-                "tools_called": [{"name": t.name, "arguments": t.arguments} for t in res.tool_calls],
-                # Models that failed before the one that served the call (gateway fallback chain).
-                "fallback_errors": [e for s in res.steps for e in s.get("fallback_errors") or []],
-                "expected_tools": [t["name"] for t in case.get("expected_tools") or []],
-                "metrics": mrows,
-            }
-        )
+    for i, case in enumerate(cases):
+        trials = [(trial_results[t][i], metric_rows(by_name[tc_name(case, t)])) for t in range(n_trials)]
+        row = aggregate_case(case, trials)
+        for m in row["metrics"]:
+            tot = metric_totals.setdefault(m["name"], [0, 0])
+            tot[0] += int(m["success"])
+            tot[1] += 1
+        case_rows.append(row)
 
-    routing: dict[str, int] = {}
+    # Routing and token counts are per-trial averages, comparable with 1-trial runs.
+    agent_results = [r for results in trial_results for r in results]
+    routing: dict[str, float] = {}
     cost_by_model: dict[str, float] = {}
     for r in agent_results:
         for s in r.steps:
-            routing[s["model"]] = routing.get(s["model"], 0) + 1
-            cost_by_model[s["model"]] = cost_by_model.get(s["model"], 0.0) + s["cost_usd"]
+            routing[s["model"]] = routing.get(s["model"], 0) + 1 / n_trials
+            cost_by_model[s["model"]] = cost_by_model.get(s["model"], 0.0) + s["cost_usd"] / n_trials
+    routing = {k: (round(v, 2) if n_trials > 1 else int(round(v))) for k, v in routing.items()}
 
     # Counterfactual: what would the same token volume cost on the priciest model?
     catalog = app.state.catalog
     priciest = max(catalog.models, key=lambda m: m.price_in + m.price_out)
-    in_tok = sum(r.input_tokens for r in agent_results)
-    out_tok = sum(r.output_tokens for r in agent_results)
-    total_cost = sum(r.cost_usd for r in agent_results)
+    in_tok = sum(r.input_tokens for r in agent_results) / n_trials
+    out_tok = sum(r.output_tokens for r in agent_results) / n_trials
+    total_cost = sum(c["cost_usd"] for c in case_rows)
     passed = sum(c["passed"] for c in case_rows)
     summary = {
         "cases": len(case_rows),
@@ -237,9 +300,11 @@ def main() -> int:
         "always_frontier_model": priciest.id,
         "savings_vs_frontier": round(1 - total_cost / priciest.cost(in_tok, out_tok), 4) if in_tok else 0,
         "judge_cost_usd": round(judge.total_cost_usd, 8),
-        "avg_latency_s": round(sum(r.latency_s for r in agent_results) / len(agent_results), 3),
+        "avg_latency_s": round(statistics.fmean(c["latency_s"] for c in case_rows), 3),
         "agent_wall_s": round(agent_wall, 2),
-        "llm_calls": sum(routing.values()),
+        "trials": n_trials,
+        "flaky": [c["name"] for c in case_rows if c["flaky"]],
+        "llm_calls": round(sum(routing.values()), 2),
         "routing": routing,
         "cost_by_model_usd": {k: round(v, 8) for k, v in cost_by_model.items()},
         "metric_pass_rates": {k: round(v[0] / v[1], 4) for k, v in metric_totals.items()},
@@ -281,10 +346,12 @@ def main() -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(run, indent=2, default=str))
 
-    print(f"\n{'case':<24}{'pass':<6}{'cost $':>12}  models")
+    print(f"\n{'case':<30}{'pass':<14}{'cost $':>12}  models")
     for c in case_rows:
         mark = "ok" if c["passed"] else "FAIL"
-        print(f"{c['name']:<24}{mark:<6}{c['cost_usd']:>12.6f}  {','.join(sorted(set(c['models'])))}")
+        if n_trials > 1:
+            mark += f" {sum(c['trial_passed'])}/{n_trials}" + (" flaky" if c["flaky"] else "")
+        print(f"{c['name']:<30}{mark:<14}{c['cost_usd']:>12.6f}  {','.join(sorted(set(c['models'])))}")
         for m in c["metrics"]:
             if not m["success"]:
                 print(f"{'':<4}x {m['name']}: {m['reason']}")

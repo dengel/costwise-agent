@@ -86,9 +86,11 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           COSTWISE_JUDGE_MODEL: ${{ vars.COSTWISE_JUDGE_MODEL || 'claude-sonnet-5-5' }}
           EVAL_MIN_PASS_RATE: ${{ steps.mode.outputs.mode == 'live' && '0.8' || '1.0' }}
+          # Weekly run: 3 trials per task (majority vote) to separate drift from noise; ~3x the cost.
+          TRIALS: ${{ github.event_name == 'schedule' && '3' || '1' }}
         run: |
           set +e
-          python evals/run_evals.py --baseline "prev/${{ steps.mode.outputs.mode }}/latest.json"
+          python evals/run_evals.py --baseline "prev/${{ steps.mode.outputs.mode }}/latest.json" --trials "$TRIALS"
           echo "exit_code=$?" >> "$GITHUB_OUTPUT"
 
       - name: Job summary
