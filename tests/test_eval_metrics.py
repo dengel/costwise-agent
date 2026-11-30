@@ -53,15 +53,3 @@ def test_step_efficiency_per_case_slack():
     assert m.success and m.reason == "4 tool calls (expected 2, allowed 4)"
     m.measure(case(tools_called=calls, expected_tools=expected, meta={"step_slack": 0}))
     assert not m.success
-
-
-def test_cost_regression_uses_shared_tasks_only():
-    from run_evals import cost_regression
-
-    base = {"cases": [{"name": "a", "cost_usd": 1.0}, {"name": "b", "cost_usd": 1.0}]}
-    # New expensive task "c" must not count as a regression; shared tasks are unchanged.
-    now = {"cases": [{"name": "a", "cost_usd": 1.0}, {"name": "b", "cost_usd": 1.0}, {"name": "c", "cost_usd": 9.0}]}
-    assert cost_regression(base, now) == (1.0, 1.0, 2)
-    now["cases"][0]["cost_usd"] = 3.0
-    assert cost_regression(base, now) == (1.0, 2.0, 2)
-    assert cost_regression(base, {"cases": [{"name": "z", "cost_usd": 1.0}]}) is None

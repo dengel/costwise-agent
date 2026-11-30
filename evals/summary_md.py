@@ -7,6 +7,37 @@ import sys
 from pathlib import Path
 
 
+def judge_line(run: dict) -> str:
+    s = run["summary"]
+    if not run.get("judge_model"):
+        return "**Judge:** off (deterministic metrics only)."
+    look, hits = s.get("judge_cache_lookups", 0), s.get("judge_cache_hits", 0)
+    rate = f"{hits / look:.0%}" if look else "n/a"
+    return (
+        f"**Judge:** `{run['judge_model']}`, {s.get('judge_calls', '?')} calls, "
+        f"${s['judge_cost_usd']:.4f}, cache hits {hits}/{look} ({rate})."
+    )
+
+
+def cost_section(report: dict | None) -> list[str]:
+    if not report:
+        return ["", "### Cost vs baseline", "", "_No baseline in the same mode: cost gate skipped._"]
+    out = [
+        "",
+        "### Cost vs baseline",
+        "",
+        f"Baseline `{report['baseline_sha']}` (run {report['baseline_run_id']}): "
+        f"{report['matched']} matched tasks, ${report['base_total_usd']:.6f} → ${report['now_total_usd']:.6f} "
+        f"(**{report['change']:+.0%}**). {'✅ within limits' if report['passed'] else '❌ regression'}",
+    ]
+    if report["movers"]:
+        out += ["", "| Top movers | Baseline $ | Now $ | Δ $ |", "|---|---|---|---|"]
+        out += [f"| `{m['name']}` | {m['base']:.6f} | {m['now']:.6f} | {m['delta']:+.6f} |" for m in report["movers"]]
+    if report["unmatched"]:
+        out += ["", "Not gated: " + ", ".join(f"`{u['name']}` ({u['why']})" for u in report["unmatched"])]
+    return out
+
+
 def render(run: dict, dashboard_url: str | None = None) -> str:
     s = run["summary"]
     gate = run.get("gate", {})
@@ -22,13 +53,23 @@ def render(run: dict, dashboard_url: str | None = None) -> str:
         "",
         "**Routing:** " + ", ".join(f"`{m}` × {n}" for m, n in sorted(s["routing"].items())),
         "",
+        judge_line(run),
+        "",
         "| Metric | Pass rate |",
         "|---|---|",
         *[f"| {k} | {v:.0%} |" for k, v in s["metric_pass_rates"].items()],
         "",
     ]
+    if s.get("trials", 1) > 1:
+        flaky = s.get("flaky") or []
+        lines.append(
+            f"**Trials:** {s['trials']} per task, majority decides. "
+            + (f"**Flaky** (trials disagreed): {', '.join(f'`{n}`' for n in flaky)}" if flaky else "No flaky tasks.")
+        )
+        lines.append("")
     for f in gate.get("failures", []):
         lines.append(f"> **Gate failed:** {f}")
+    lines += cost_section(run.get("cost_gate"))
     failed = [c for c in run["cases"] if not c["passed"]]
     if failed:
         lines += ["", "### Failing tasks", "", "| Task | Metric | Reason |", "|---|---|---|"]
