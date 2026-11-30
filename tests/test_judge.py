@@ -48,3 +48,39 @@ def test_gives_up_after_max_retries():
 def test_no_schema_returns_text():
     j, _ = judge_with(["plain"])
     assert asyncio.run(j.a_generate("p")) == "plain"
+
+
+def test_experiment_matches_geval_metric_names():
+    from types import SimpleNamespace as NS
+
+    from experiment import judged_scores
+
+    md = lambda name, score, ok: NS(name=name, score=score, success=ok)  # noqa: E731
+    ev = NS(
+        test_results=[
+            NS(name="t1", metrics_data=[md("Groundedness [GEval]", 0.5, False), md("Cost Budget", 1.0, True)]),
+            NS(name="t2", metrics_data=[md("Answer Correctness [GEval]", None, False)]),
+        ]
+    )
+    assert judged_scores(ev) == {("t1", "Groundedness"): (0.5, False), ("t2", "Answer Correctness"): (None, False)}
+
+
+def test_experiment_comparison_tables():
+    from types import SimpleNamespace as NS
+
+    from experiment import comparison
+
+    ok, bad = True, False
+    scores = {
+        "sonnet": {("t1", "Groundedness"): (0.9, ok), ("t2", "Groundedness"): (0.8, ok)},
+        "haiku": {("t1", "Groundedness"): (0.9, ok), ("t2", "Groundedness"): (0.5, bad)},
+        "haiku-strict #1": {("t1", "Groundedness"): (1.0, ok), ("t2", "Groundedness"): (0.5, bad)},
+        "haiku-strict #2": {("t1", "Groundedness"): (1.0, ok), ("t2", "Groundedness"): (1.0, ok)},
+        "haiku-strict #3": {("t1", "Groundedness"): (1.0, ok), ("t2", "Groundedness"): (None, bad)},
+    }
+    judges = {k: NS(total_cost_usd=0.01, format_retries=1, format_failures=0) for k in scores}
+    out = comparison(scores, judges)
+    agree, moves = out["tables"][0]["rows"], out["tables"][1]["rows"]
+    assert agree[0][3] == "2/2" and agree[1][3] == "1/2" and agree[4][2] == "1 / 0 / 1"
+    assert [r[0] for r in moves] == ["t2 · Groundedness"] and moves[0][-1] == "0.50 flip"
+    assert "1 pass/fail flips" in out["note"] and "2 judged verdicts" in out["note"]

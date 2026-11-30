@@ -77,13 +77,97 @@ def strict_metrics(judge: GatewayJudge) -> list:
     ]
 
 
+def metric_base_name(name: str) -> str:
+    """DeepEval reports GEval metrics as e.g. 'Groundedness [GEval]'."""
+    return name.split(" [", 1)[0]
+
+
 def judged_scores(evaluation) -> dict[tuple[str, str], tuple[float | None, bool]]:
     out = {}
     for tr in evaluation.test_results:
         for md in tr.metrics_data or []:
-            if md.name in JUDGED:
-                out[(tr.name, md.name)] = (md.score, bool(md.success))
+            name = metric_base_name(md.name)
+            if name in JUDGED:
+                out[(tr.name, name)] = (md.score, bool(md.success))
     return out
+
+
+def comparison(scores: dict[str, dict], judges: dict[str, GatewayJudge]) -> dict:
+    """Dashboard note + tables comparing each judge setup with the Sonnet reference."""
+    ref = scores["sonnet"]
+    keys = sorted(ref)
+
+    def case_pass_rate(s: dict) -> float:
+        names = {k[0] for k in s}
+        return sum(all(s[(n, m)][1] for m in JUDGED if (n, m) in s) for n in names) / max(1, len(names))
+
+    agree_rows = []
+    for label, s in scores.items():
+        common = [k for k in keys if k in s]
+        agree = sum(s[k][1] == ref[k][1] for k in common)
+        diffs = [abs(s[k][0] - ref[k][0]) for k in common if s[k][0] is not None and ref[k][0] is not None]
+        j = judges[label]
+        errored = sum(s[k][0] is None for k in common)
+        agree_rows.append(
+            [
+                label,
+                f"${j.total_cost_usd:.4f}",
+                f"{j.format_retries} / {j.format_failures} / {errored}",
+                f"{agree}/{len(common)}",
+                f"{sum(diffs) / max(1, len(diffs)):.2f}",
+                f"{case_pass_rate(s):.0%}",
+            ]
+        )
+
+    strict_labels = [f"haiku-strict #{i}" for i in range(1, REPEATS + 1)]
+    spread_rows, flips, max_spread = [], 0, 0.0
+    for k in keys:
+        vals = [scores[lbl].get(k, (None, None)) for lbl in strict_labels]
+        nums = [v[0] for v in vals if v[0] is not None]
+        spread = (max(nums) - min(nums)) if nums else 0.0
+        flipped = len({v[1] for v in vals}) > 1
+        flips += flipped
+        max_spread = max(max_spread, spread)
+        disagrees = any(scores[lbl].get(k, (None, None))[1] != ref[k][1] for lbl in ["haiku", *strict_labels])
+        if spread > 0 or flipped or disagrees:
+            fmt = lambda v: "-" if v is None else f"{v:.2f}"  # noqa: E731
+            spread_rows.append(
+                [
+                    f"{k[0]} · {k[1]}",
+                    fmt(ref[k][0]),
+                    fmt(scores["haiku"].get(k, (None,))[0]),
+                    *[fmt(v[0]) for v in vals],
+                    f"{spread:.2f}{' flip' if flipped else ''}",
+                ]
+            )
+
+    total_judge = sum(j.total_cost_usd for j in judges.values())
+    return {
+        "note": (
+            f"One agent run, scored by {len(judges)} judge setups ({len(keys)} judged verdicts each). "
+            f"Headline numbers use haiku-strict #1. Across {REPEATS} strict repeats: {flips} pass/fail flips, "
+            f"max score spread {max_spread:.2f}. Total judge spend this run ${total_judge:.4f}."
+        ),
+        "tables": [
+            {
+                "title": "Judge setups vs. the Sonnet reference",
+                "columns": [
+                    "Setup",
+                    "Judge $",
+                    "JSON re-asks / still bad / errored verdicts",
+                    "Verdicts agreeing with Sonnet",
+                    "Mean |score diff|",
+                    "Tasks passing",
+                ],
+                "rows": agree_rows,
+            },
+            {
+                "title": "Verdicts that differ or move (score per setup)",
+                "columns": ["Task · metric", "sonnet", "haiku", *strict_labels, "Spread"],
+                "rows": spread_rows or [["none: every setup agreed exactly", "", "", *[""] * REPEATS, ""]],
+            },
+        ],
+    }
 
 
 def main() -> int:
@@ -133,83 +217,10 @@ def main() -> int:
         print(f"{label}: judge ${j.total_cost_usd:.4f}")
 
     scores = {label: judged_scores(ev) for label, (_, ev) in setups.items()}
-    ref = scores["sonnet"]
-    keys = sorted(ref)
-
-    def case_pass_rate(s: dict) -> float:
-        names = {k[0] for k in s}
-        return sum(all(s[(n, m)][1] for m in JUDGED if (n, m) in s) for n in names) / max(1, len(names))
-
-    agree_rows = []
-    for label, s in scores.items():
-        common = [k for k in keys if k in s]
-        agree = sum(s[k][1] == ref[k][1] for k in common)
-        diffs = [abs(s[k][0] - ref[k][0]) for k in common if s[k][0] is not None and ref[k][0] is not None]
-        j = setups[label][0]
-        errored = sum(s[k][0] is None for k in common)
-        agree_rows.append(
-            [
-                label,
-                f"${j.total_cost_usd:.4f}",
-                f"{j.format_retries} / {j.format_failures} / {errored}",
-                f"{agree}/{len(common)}",
-                f"{sum(diffs) / max(1, len(diffs)):.2f}",
-                f"{case_pass_rate(s):.0%}",
-            ]
-        )
-
-    strict_labels = [f"haiku-strict #{i}" for i in range(1, REPEATS + 1)]
-    spread_rows, flips, max_spread = [], 0, 0.0
-    for k in keys:
-        vals = [scores[lbl].get(k, (None, None)) for lbl in strict_labels]
-        nums = [v[0] for v in vals if v[0] is not None]
-        spread = (max(nums) - min(nums)) if nums else 0.0
-        flipped = len({v[1] for v in vals}) > 1
-        flips += flipped
-        max_spread = max(max_spread, spread)
-        disagrees = any(scores[lbl].get(k, (None, None))[1] != ref[k][1] for lbl in ["haiku", *strict_labels])
-        if spread > 0 or flipped or disagrees:
-            fmt = lambda v: "-" if v is None else f"{v:.2f}"  # noqa: E731
-            spread_rows.append(
-                [
-                    f"{k[0]} · {k[1]}",
-                    fmt(ref[k][0]),
-                    fmt(scores["haiku"].get(k, (None,))[0]),
-                    *[fmt(v[0]) for v in vals],
-                    f"{spread:.2f}{' flip' if flipped else ''}",
-                ]
-            )
-
     run = build_run(
         cases, agent_results, test_cases, primary_eval, app=app, judge=primary_judge, live=True, agent_wall=agent_wall
     )
-    total_judge = sum(j.total_cost_usd for j, _ in setups.values())
-    run["experiment"] = {
-        "note": (
-            f"One agent run, scored by {len(setups)} judge setups ({len(keys)} judged verdicts each). "
-            f"Headline numbers use haiku-strict #1. Across {REPEATS} strict repeats: {flips} pass/fail flips, "
-            f"max score spread {max_spread:.2f}. Total judge spend this run ${total_judge:.4f}."
-        ),
-        "tables": [
-            {
-                "title": "Judge setups vs. the Sonnet reference",
-                "columns": [
-                    "Setup",
-                    "Judge $",
-                    "JSON re-asks / still bad / errored verdicts",
-                    "Verdicts agreeing with Sonnet",
-                    "Mean |score diff|",
-                    "Tasks passing",
-                ],
-                "rows": agree_rows,
-            },
-            {
-                "title": "Verdicts that differ or move (score per setup)",
-                "columns": ["Task · metric", "sonnet", "haiku", *strict_labels, "Spread"],
-                "rows": spread_rows or [["none: every setup agreed exactly", "", "", *[""] * REPEATS, ""]],
-            },
-        ],
-    }
+    run["experiment"] = comparison(scores, {label: j for label, (j, _) in setups.items()})
     return finish(run, args)
 
 
