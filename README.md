@@ -157,8 +157,25 @@ Every run also reports the **counterfactual**: what the same tokens would have c
 | [`ci.yml`](.github/workflows/ci.yml) | push, PR | ruff, pytest on Python 3.11 and 3.13 |
 | [`evals.yml`](.github/workflows/evals.yml) | PR | mock evals, no judge, gate against `main`'s mock run, job summary |
 | | push to `main`, weekly (3 trials), manual | live evals with judge (if key present), gate, publish dashboard to Pages; also records a mock run as the PR baseline |
+| [`experiment.yml`](.github/workflows/experiment.yml) | manual, from `main` | evals on any branch, published to the dashboard's Experiments section |
 
 The weekly run catches provider-side drift even when the code hasn't changed. The dashboard keeps no database. Each run downloads the previously published `data/history.json` from Pages, appends to it and republishes. The dashboard still shows a failed gate's results, so regressions show up there.
+
+### Experiments
+
+To try a change and compare it with `main` on the dashboard without merging it, push it to a branch and start the experiment workflow from `main` (only `main` may deploy to Pages):
+
+```bash
+gh workflow run experiment.yml --ref main -f branch=exp/my-idea -f label="My idea" -f mode=mock   # or mode=live
+```
+
+It runs the eval suite on the branch and records the result in `data/experiments.json`. The baseline is `main` in the same mode: for mock, `main`'s suite run alongside for free; for live, `main`'s latest published run. The dashboard's **Experiments** section shows each run's pass rate and cost per task against that baseline, its routing mix, gate result and failed tasks.
+
+- Experiments never touch `main`'s history or the cost-gate baseline, so a deliberately broken or cheap experiment can't skew them.
+- Rerunning the same branch, label and mode replaces the earlier row.
+- The gate result is recorded but not enforced, because experiments may fail it on purpose.
+- A branch can ship `evals/experiment.py` to replace the standard run. It writes `results/latest.json` plus an optional `experiment` key (`{note, tables}`) that the dashboard renders.
+- Live runs cost as much as a `main` run, about $0.27 with the judge.
 
 **One-time setup after you push:**
 1. **Settings → Pages → Source: GitHub Actions.**
@@ -172,9 +189,18 @@ config/models.yaml            model catalog, prices, routing policy
 src/costwise/gateway/         FastAPI gateway: router, providers, ledger, mock LLM
 src/costwise/mcp_server/      MCP server (demo support tools)
 src/costwise/agent/           MCP client + tool loop + CLI
-evals/                        dataset, DeepEval metrics, gateway-routed judge, runner
-dashboard/                    static dashboard template + builder
-tests/                        router, gateway, agent e2e, metric tests
+evals/dataset.yaml            golden tasks (inputs, expected tools + args, reference answers, budgets)
+evals/run_evals.py            runner: agent -> gateway -> MCP, DeepEval scoring, trials, gates
+evals/metrics.py              deterministic metrics (args, cost budget, tier floor, steps)
+evals/gate.py                 cost gate: matched tasks by definition hash, top movers
+evals/judge.py                gateway-routed LLM judge (schema check + re-ask)
+evals/judge_cache.py          judge verdict cache
+evals/fetch_baseline.sh       baseline = last successful main run's results artifact, per mode
+evals/summary_md.py           job summary (Markdown)
+evals/readme_results.py       README results block (make readme)
+dashboard/                    static dashboard template + builder (history, experiments)
+.github/workflows/            ci.yml, evals.yml, experiment.yml
+tests/                        router, gateway, agent e2e, metrics, gate, trials, judge, cache
 ```
 
 ## Extending
