@@ -117,7 +117,7 @@ class Agent:
         headers = {"x-costwise-min-tier": str(self.min_tier)} if self.min_tier else {}
         r = await self.http.post(
             "/v1/chat/completions",
-            json={"model": self.model, "messages": messages, "tools": tools, "temperature": 0},
+            json={"model": self.model, "messages": messages, "tools": tools},
             headers=headers,
         )
         if r.is_error:

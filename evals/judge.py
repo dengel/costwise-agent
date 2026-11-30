@@ -46,7 +46,7 @@ class GatewayJudge(DeepEvalBaseLLM):
         async with self._client() as c:
             r = await c.post(
                 "/v1/chat/completions",
-                json={"model": self._model_id, "messages": messages, "temperature": 0},
+                json={"model": self._model_id, "messages": messages},
             )
             r.raise_for_status()
             data = r.json()
