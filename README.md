@@ -5,6 +5,8 @@
 [![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
 [![Agent evals](../../actions/workflows/evals.yml/badge.svg)](../../actions/workflows/evals.yml)
 
+**Live eval dashboard: https://dengel.github.io/costwise-agent/**
+
 Most agent demos call one hard-coded frontier model and are checked by eyeballing a few outputs. This repo shows the production pattern instead:
 
 - **Gateway, not SDK calls.** The agent never talks to a provider. Every LLM call goes to an OpenAI-compatible gateway with `model="auto"`. The gateway decides which model serves the call, enforces budgets, falls back on errors, and records what each call cost.
@@ -28,6 +30,21 @@ flowchart LR
   R -->|tier 3| O[claude-opus-5-5]
   G --> L[(Spend ledger)]
 ```
+
+## Results
+
+The latest live run on `main` (30 Nov 2026, commit `1ccf724`), against real Claude models with a Sonnet judge. Current numbers and history are on the [dashboard](https://dengel.github.io/costwise-agent/).
+
+| | |
+|---|---|
+| Golden-set pass rate | **9/10** (gate: 80%) |
+| Agent cost, all 10 tasks | **$0.022** ($0.0022 per task) |
+| Same tokens on `claude-opus-5-5` | $0.206, so routing saves **89%** |
+| Routing mix | 22 Haiku calls, 3 Sonnet, 0 Opus |
+| Judge cost | $0.19 per run |
+| Avg latency | 2.9 s per task |
+
+Live runs aren't deterministic, because Claude 5.5 models don't accept `temperature`. Recent runs on this commit's code scored 9/10 or 10/10; the misses are single tasks whose tool or judge scores land just under threshold.
 
 ## Quickstart
 
