@@ -53,6 +53,8 @@ models:
     price_out: 0.50
     context_window: 1050000
     supports_tools: true
+    # Chat Completions rejects function tools with reasoning on; turn it off.
+    params: {reasoning_effort: none}
 
   - id: gpt-6.1-terra
     provider: openai
@@ -61,6 +63,8 @@ models:
     price_out: 5.00
     context_window: 1050000
     supports_tools: true
+    # Chat Completions rejects function tools with reasoning on; turn it off.
+    params: {reasoning_effort: none}
 
 # Routing policy knobs.
 routing:

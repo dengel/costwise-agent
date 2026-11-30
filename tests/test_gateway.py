@@ -60,3 +60,25 @@ async def test_models_and_stats(app):
         ids = [m["id"] for m in (await c.get("/v1/models")).json()["data"]]
         assert ids[0] == "auto" and "claude-sonnet-5-5" in ids
         assert (await c.get("/healthz")).json()["mode"] == "mock"
+
+
+async def test_model_params_merged_into_provider_request(monkeypatch):
+    """Per-model params from the catalog reach the provider payload; the caller can't override model/stream."""
+    import httpx
+
+    from costwise.gateway.catalog import Catalog
+    from costwise.gateway.providers import ProviderClient
+
+    catalog = Catalog.load()
+    model = catalog.get("gpt-6.1-terra")
+    assert model.params == {"reasoning_effort": "none"}
+    sent = {}
+
+    async def fake_post(self, url, json, headers):
+        sent.update(json)
+        return httpx.Response(200, json={"choices": []}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    client = ProviderClient(catalog, mock=False)
+    await client.complete(model, {"messages": [], "model": "auto", "stream": True})
+    assert sent["reasoning_effort"] == "none" and sent["model"] == "gpt-6.1-terra" and sent["stream"] is False
