@@ -71,7 +71,8 @@ jobs:
           EVAL_MIN_PASS_RATE: ${{ inputs.mode == 'live' && '0.8' || '1.0' }}
           GITHUB_REF_NAME: ${{ inputs.branch }}
         run: |
-          export GITHUB_SHA="$(git rev-parse HEAD)"
+          GITHUB_SHA="$(git rev-parse HEAD)"
+          export GITHUB_SHA
           set +e
           if [ -f evals/experiment.py ]; then python evals/experiment.py; else python evals/run_evals.py; fi
           echo "eval exit code: $? (recorded, not enforced: experiments may fail the gate on purpose)"
