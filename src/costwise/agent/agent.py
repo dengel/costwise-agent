@@ -120,7 +120,11 @@ class Agent:
             json={"model": self.model, "messages": messages, "tools": tools, "temperature": 0},
             headers=headers,
         )
-        r.raise_for_status()
+        if r.is_error:
+            # Keep the gateway's body: on 502 it carries each provider's error.
+            raise httpx.HTTPStatusError(
+                f"gateway returned {r.status_code}: {r.text[:2000]}", request=r.request, response=r
+            )
         return r.json()
 
     async def run(self, task: str, session: ClientSession) -> AgentResult:
