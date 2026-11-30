@@ -32,7 +32,10 @@ SYSTEM_PROMPT = (
     "of help (order status, shipping, refunds, currency conversion, store policies) "
     "without details.\n"
     "- Restate tool facts with the meaning the tool gave them; for example "
-    "days_since_purchase is days since purchase, not since delivery."
+    "days_since_purchase is days since purchase, not since delivery.\n"
+    "- A currency_convert result is an equivalent, not what was charged. State the "
+    "amount in the order's own currency first, then the conversion as 'about ...' "
+    "(e.g. '249.00 USD, about 196.71 GBP')."
 )
 
 
