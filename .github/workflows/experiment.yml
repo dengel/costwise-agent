@@ -32,6 +32,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # main's latest results come from its artifact, not the Pages CDN
 
 # Serialise experiment publishes: each one reads experiments.json, appends and redeploys.
 concurrency:
@@ -80,9 +81,12 @@ jobs:
         run: python main/evals/summary_md.py exp/results/latest.json "$PAGES_URL" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Fetch the published dashboard data
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p prev
-          curl -fsSL "${PAGES_URL}data/latest.json" -o prev/latest.json
+          main/evals/fetch_baseline.sh live prev/live
+          cp prev/live/latest.json prev/latest.json
           curl -fsSL "${PAGES_URL}data/history.json" -o prev/history.json || echo "[]" > prev/history.json
           curl -fsSL "${PAGES_URL}data/experiments.json" -o prev/experiments.json || echo "[]" > prev/experiments.json
 

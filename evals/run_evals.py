@@ -267,8 +267,16 @@ def main() -> int:
     failures = []
     if summary["pass_rate"] < args.min_pass_rate:
         failures.append(f"pass rate {summary['pass_rate']:.0%} < required {args.min_pass_rate:.0%}")
+    if args.baseline and not Path(args.baseline).exists():
+        print(f"baseline: none ({args.baseline} missing); cost gate skipped")
     if args.baseline and Path(args.baseline).exists():
         base = json.loads(Path(args.baseline).read_text())
+        print(
+            f"baseline: {base.get('git_sha')} ({base.get('mode')} mode, run {base.get('run_id')}, "
+            f"{base.get('timestamp')})"
+        )
+        if base.get("mode") != run["mode"]:
+            print(f"baseline is {base.get('mode')} but this run is {run['mode']}: cost gate skipped")
         if base.get("mode") == run["mode"]:
             regression = cost_regression(base, run)
             if regression is not None:
