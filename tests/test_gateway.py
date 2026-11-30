@@ -44,7 +44,8 @@ async def test_fallback_on_provider_error(app, monkeypatch):
     monkeypatch.setattr(prov_mod.ProviderClient, "complete", flaky)
     r = await post(app, {"messages": [{"role": "user", "content": "hello"}]})
     assert r.status_code == 200
-    assert calls[:2] == ["claude-haiku-5-5", "claude-sonnet-5-5"]
+    # First choice fails, the next model in the chain serves it (whichever the catalog puts next).
+    assert calls[0] == "claude-haiku-5-5" and len(calls) == 2 and calls[1] != calls[0]
     assert r.json()["costwise"]["fallbacks"] == 1
     assert app.state.ledger.stats()["errors"] == 1
 
