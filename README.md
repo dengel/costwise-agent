@@ -112,7 +112,7 @@ The same data is in the JSON body under `costwise`: signals, reason, tokens and 
 
 ## The eval suite
 
-[`evals/dataset.yaml`](evals/dataset.yaml) holds 10 golden support tasks: single- and multi-tool chains, error paths, a no-tool chat, and one reasoning-heavy task that *must* be escalated. [`evals/run_evals.py`](evals/run_evals.py) runs each one through agent → gateway → MCP and scores it with DeepEval:
+[`evals/dataset.yaml`](evals/dataset.yaml) holds 13 golden support tasks: single- and multi-tool chains, error paths, a no-tool chat, and four reasoning-heavy tasks that *must* be escalated to tier 2 (three on reasoning keywords, one on the multi-question signal). [`evals/run_evals.py`](evals/run_evals.py) runs each one through agent → gateway → MCP and scores it with DeepEval:
 
 | Metric | Type | Catches |
 |---|---|---|
@@ -130,7 +130,7 @@ The same data is in the JSON body under `costwise`: signals, reason, tokens and 
 
 **Gates** (non-zero exit fails the build):
 - pass rate below the threshold (100% in mock mode, 80% live)
-- average cost per task up more than 25% against the last published run in the same mode
+- average cost per task up more than 25% against the last published run in the same mode, compared on the tasks both runs share (so adding tasks to the golden set isn't a regression)
 
 Every run also reports the **counterfactual**: what the same tokens would have cost on the frontier model.
 

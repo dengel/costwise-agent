@@ -141,6 +141,21 @@ def build_metrics(live: bool, judge: GatewayJudge, available_tools: list[ToolCal
     return deterministic + judged
 
 
+def cost_regression(base: dict, run: dict) -> tuple[float, float, int] | None:
+    """Average cost per task (baseline, now, n) over the tasks both runs have.
+
+    Comparing only shared tasks keeps the gate honest when the golden set changes:
+    adding expensive tasks isn't a regression, and removing them isn't a saving."""
+    base_cost = {c["name"]: c["cost_usd"] for c in base.get("cases", [])}
+    now_cost = {c["name"]: c["cost_usd"] for c in run.get("cases", [])}
+    shared = sorted(base_cost.keys() & now_cost.keys())
+    if not shared:
+        return None
+    b = sum(base_cost[n] for n in shared) / len(shared)
+    a = sum(now_cost[n] for n in shared) / len(shared)
+    return b, a, len(shared)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", default=str(ROOT / "evals" / "dataset.yaml"))
@@ -255,10 +270,13 @@ def main() -> int:
     if args.baseline and Path(args.baseline).exists():
         base = json.loads(Path(args.baseline).read_text())
         if base.get("mode") == run["mode"]:
-            b = base["summary"]["avg_cost_per_case_usd"]
-            a = summary["avg_cost_per_case_usd"]
-            if b > 0 and (a - b) / b > args.max_cost_regression:
-                failures.append(f"avg cost/case regressed {(a - b) / b:+.0%} (${b:.6f} -> ${a:.6f})")
+            regression = cost_regression(base, run)
+            if regression is not None:
+                b, a, n = regression
+                if b > 0 and (a - b) / b > args.max_cost_regression:
+                    failures.append(
+                        f"avg cost/case on {n} shared tasks regressed {(a - b) / b:+.0%} (${b:.6f} -> ${a:.6f})"
+                    )
     run["gate"] = {"passed": not failures, "failures": failures, "min_pass_rate": args.min_pass_rate}
 
     out = Path(args.out)
