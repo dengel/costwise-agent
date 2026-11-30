@@ -33,6 +33,7 @@ from deepeval import evaluate  # noqa: E402
 from deepeval.evaluate.configs import AsyncConfig, DisplayConfig  # noqa: E402
 from deepeval.metrics import GEval, ToolCorrectnessMetric  # noqa: E402
 from deepeval.test_case import LLMTestCase, SingleTurnParams, ToolCall  # noqa: E402
+from gate import case_hash, compare_costs, dataset_hash, format_report  # noqa: E402
 from judge import GatewayJudge  # noqa: E402
 from metrics import ArgumentMatchMetric, CostBudgetMetric, StepEfficiencyMetric, TierFloorMetric  # noqa: E402
 
@@ -141,28 +142,18 @@ def build_metrics(live: bool, judge: GatewayJudge, available_tools: list[ToolCal
     return deterministic + judged
 
 
-def cost_regression(base: dict, run: dict) -> tuple[float, float, int] | None:
-    """Average cost per task (baseline, now, n) over the tasks both runs have.
-
-    Comparing only shared tasks keeps the gate honest when the golden set changes:
-    adding expensive tasks isn't a regression, and removing them isn't a saving."""
-    base_cost = {c["name"]: c["cost_usd"] for c in base.get("cases", [])}
-    now_cost = {c["name"]: c["cost_usd"] for c in run.get("cases", [])}
-    shared = sorted(base_cost.keys() & now_cost.keys())
-    if not shared:
-        return None
-    b = sum(base_cost[n] for n in shared) / len(shared)
-    a = sum(now_cost[n] for n in shared) / len(shared)
-    return b, a, len(shared)
-
-
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", default=str(ROOT / "evals" / "dataset.yaml"))
     ap.add_argument("--out", default=str(ROOT / "results" / "latest.json"))
     ap.add_argument("--baseline", help="previous latest.json to gate cost regressions against")
     ap.add_argument("--min-pass-rate", type=float, default=float(os.environ.get("EVAL_MIN_PASS_RATE", "0.9")))
-    ap.add_argument("--max-cost-regression", type=float, default=0.25, help="allowed avg-cost increase (fraction)")
+    ap.add_argument(
+        "--max-cost-regression",
+        type=float,
+        default=0.25,
+        help="allowed rise in summed cost of matched tasks (fraction)",
+    )
     args = ap.parse_args()
 
     live = not is_mock_mode()
@@ -206,6 +197,7 @@ def main() -> int:
         case_rows.append(
             {
                 "name": case["name"],
+                "hash": case_hash(case),
                 "input": case["input"],
                 "answer": res.answer,
                 "passed": all(m["success"] for m in mrows),
@@ -258,6 +250,7 @@ def main() -> int:
         "git_sha": git_sha(),
         "ref": os.environ.get("GITHUB_REF_NAME", "local"),
         "mode": "live" if live else "mock",
+        "dataset_hash": dataset_hash(cases),
         "judge_model": judge.get_model_name() if live else None,
         "summary": summary,
         "cases": case_rows,
@@ -278,13 +271,10 @@ def main() -> int:
         if base.get("mode") != run["mode"]:
             print(f"baseline is {base.get('mode')} but this run is {run['mode']}: cost gate skipped")
         if base.get("mode") == run["mode"]:
-            regression = cost_regression(base, run)
-            if regression is not None:
-                b, a, n = regression
-                if b > 0 and (a - b) / b > args.max_cost_regression:
-                    failures.append(
-                        f"avg cost/case on {n} shared tasks regressed {(a - b) / b:+.0%} (${b:.6f} -> ${a:.6f})"
-                    )
+            report = compare_costs(base, run, max_regression=args.max_cost_regression)
+            run["cost_gate"] = report
+            failures.extend(report["failures"])
+            print(format_report(report))
     run["gate"] = {"passed": not failures, "failures": failures, "min_pass_rate": args.min_pass_rate}
 
     out = Path(args.out)
