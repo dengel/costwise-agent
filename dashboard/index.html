@@ -228,7 +228,12 @@ function render(mode) {
     ["Saved vs. always-frontier", pct(s.savings_vs_frontier), `${usd(s.always_frontier_cost_usd)} on ${s.always_frontier_model}`],
     ["LLM calls", String(s.llm_calls), `avg latency ${s.avg_latency_s}s per task`],
   ];
-  if (latest.mode === "live") tiles.push(["Judge spend", usd(s.judge_cost_usd), latest.judge_model]);
+  if (latest.judge_model) {
+    const look = s.judge_cache_lookups || 0, hits = s.judge_cache_hits || 0;
+    const ratio = s.total_cost_usd > 0 ? ` · ${(s.judge_cost_usd / s.total_cost_usd).toFixed(0)}× agent spend` : "";
+    tiles.push(["Judge spend", usd(s.judge_cost_usd),
+      `${s.judge_calls ?? "?"} calls · cache ${look ? pct(hits / look) : "n/a"} hit (${hits}/${look})${ratio}`]);
+  }
   $("tiles").innerHTML = tiles.map(([l, v, n]) => `<div class="tile"><div class="label">${l}</div><div class="value">${v}</div><div class="note">${esc(n)}</div></div>`).join("");
 
   const runs = history.filter((h) => h.mode === mode);
@@ -259,7 +264,8 @@ function render(mode) {
         ? fails.map((m) => `<div><b>${esc(m.name)}</b> ${m.score != null ? `(${(+m.score).toFixed(2)})` : ""}: ${esc(m.reason || m.error)}</div>`).join("")
         : `<span class="muted">${esc(c.answer)}</span>`;
       return `<tr><td><b>${esc(c.name)}</b><div class="muted">${esc(c.input)}</div></td>
-        <td><span class="status ${c.passed ? "ok" : "fail"}">${c.passed ? ICON_OK + "Pass" : ICON_BAD + "Fail"}</span></td>
+        <td><span class="status ${c.passed ? "ok" : "fail"}">${c.passed ? ICON_OK + "Pass" : ICON_BAD + "Fail"}</span>${
+          (c.trials || 1) > 1 ? `<div class="muted">${c.trial_passed.filter(Boolean).length}/${c.trials} trials${c.flaky ? ' · <b>flaky</b>' : ""}</div>` : ""}</td>
         <td class="num">${usd(c.cost_usd)}</td><td>${models}</td><td>${tools}</td><td class="answer">${body}</td></tr>`;
     }).join("");
   renderExperiments();

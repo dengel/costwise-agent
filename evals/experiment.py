@@ -218,10 +218,18 @@ def main() -> int:
 
     scores = {label: judged_scores(ev) for label, (_, ev) in setups.items()}
     run = build_run(
-        cases, agent_results, test_cases, primary_eval, app=app, judge=primary_judge, live=True, agent_wall=agent_wall
+        cases,
+        [agent_results],
+        primary_eval,
+        app=app,
+        judge=primary_judge,
+        live=True,
+        judging=True,
+        cache=None,
+        agent_wall=agent_wall,
     )
     run["experiment"] = comparison(scores, {label: j for label, (j, _) in setups.items()})
-    return finish(run, args)
+    return finish(run, args, judge=primary_judge)
 
 
 if __name__ == "__main__":

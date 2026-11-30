@@ -96,3 +96,19 @@ def test_pinned_model_is_honoured():
 def test_default_catalog_loads():
     c = Catalog.load()
     assert {m.tier for m in c.models} == {1, 2, 3}
+
+
+def test_openai_models_in_catalog_routing():
+    """EXPERIMENT: OpenAI models compete on price/tier like any other model."""
+    r = Router(Catalog.load(), live=False)
+    # Price tie at tier 1 (Haiku vs gpt-6-luna): catalog order breaks it, OpenAI is first fallback.
+    assert [m.id for m in r.route(user("hi")).chain[:2]] == ["claude-haiku-5-5", "gpt-6-luna"]
+    # Tier 2: gpt-6.1-terra ($1/$5) undercuts Sonnet ($2/$10).
+    assert r.route(user("Analyze and compare the trade-offs")).chain[0].id == "gpt-6.1-terra"
+
+
+def test_openai_models_skipped_without_key(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    chain = Router(Catalog.load(), live=True).route(user("Analyze and compare the trade-offs")).chain
+    assert all(not m.id.startswith("gpt-") for m in chain)

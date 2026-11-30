@@ -93,3 +93,52 @@ cases:
     min_tier: 2
     # Open-ended analysis: a second KB search or a refund check is reasonable, not waste.
     step_slack: 2
+
+  # More tier-2 tasks: each needs the classifier to escalate, and each has one right
+  # answer that depends on reasoning over the tool results.
+  - name: compare-refund-reasons
+    input: >-
+      ORD-1002 arrived late and also damaged. Compare the refund for a late delivery
+      with the refund for a damaged item, and tell me which reason to claim.
+    expected_tools:
+      - {name: lookup_order, args: {order_id: ORD-1002}}
+      - {name: calculate_refund, args: {order_id: ORD-1002}}
+    expected_output: >-
+      For ORD-1002 (249.00 USD), a late delivery only earns a 15% goodwill credit of
+      37.35 USD, while a damaged item gets a full refund of 249.00 USD, so claim it as damaged.
+    max_cost_usd: 0.02
+    min_tier: 2
+    # Checking both reasons (two calculate_refund calls) or the policy is fair work here.
+    step_slack: 2
+
+  # Escalates on the multi-question signal, not on keywords.
+  - name: multi-ask-escalates
+    input: >-
+      Three questions about ORD-1001. Where is it? When will it arrive? And if it turns
+      out to be the wrong item, what refund would I get?
+    expected_tools:
+      - {name: lookup_order, args: {order_id: ORD-1001}}
+      - {name: get_shipping_status, args: {tracking_number: 1Z999AA10123456784}}
+      - {name: calculate_refund, args: {order_id: ORD-1001, reason: wrong_item}}
+    expected_output: >-
+      ORD-1001 is in transit with UPS (last scan Louisville, KY) and should arrive on
+      2026-12-02. If it's the wrong item, you'd get a full refund of 129.99 USD.
+    max_cost_usd: 0.02
+    min_tier: 2
+
+  # Same question as analysis-escalates, but inside the 30-day window: the answer flips.
+  - name: warranty-vs-refund-in-window
+    input: >-
+      The espresso grinder from ORD-1002 has a manufacturing defect. Compare returning it
+      for a refund with making a warranty claim. What's the best strategy?
+    expected_tools:
+      - {name: lookup_order, args: {order_id: ORD-1002}}
+      - {name: search_kb}
+    expected_output: >-
+      ORD-1002 was bought 21 days ago, inside the 30-day return window, so a refund is still
+      available; the 1-year limited warranty on electronics also covers manufacturing defects,
+      but returning it for a refund within the window is the better route because it gets the
+      money back. (The exact amount depends on the refund reason the agent uses.)
+    max_cost_usd: 0.05
+    min_tier: 2
+    step_slack: 2

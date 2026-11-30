@@ -32,6 +32,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # main's latest results come from its artifact, not the Pages CDN
 
 # Serialise experiment publishes: each one reads experiments.json, appends and redeploys.
 concurrency:
@@ -70,7 +71,8 @@ jobs:
           EVAL_MIN_PASS_RATE: ${{ inputs.mode == 'live' && '0.8' || '1.0' }}
           GITHUB_REF_NAME: ${{ inputs.branch }}
         run: |
-          export GITHUB_SHA="$(git rev-parse HEAD)"
+          GITHUB_SHA="$(git rev-parse HEAD)"
+          export GITHUB_SHA
           set +e
           if [ -f evals/experiment.py ]; then python evals/experiment.py; else python evals/run_evals.py; fi
           echo "eval exit code: $? (recorded, not enforced: experiments may fail the gate on purpose)"
@@ -80,9 +82,12 @@ jobs:
         run: python main/evals/summary_md.py exp/results/latest.json "$PAGES_URL" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Fetch the published dashboard data
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p prev
-          curl -fsSL "${PAGES_URL}data/latest.json" -o prev/latest.json
+          main/evals/fetch_baseline.sh live prev/live
+          cp prev/live/latest.json prev/latest.json
           curl -fsSL "${PAGES_URL}data/history.json" -o prev/history.json || echo "[]" > prev/history.json
           curl -fsSL "${PAGES_URL}data/experiments.json" -o prev/experiments.json || echo "[]" > prev/experiments.json
 
