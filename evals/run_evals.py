@@ -162,13 +162,24 @@ def main() -> int:
     tool_docs = {t.name: t.description or "" for t in available_tools}
     test_cases = [to_test_case(c, r, tool_docs) for c, r in zip(cases, agent_results, strict=True)]
     metrics = build_metrics(live, judge, available_tools)
-    evaluation = evaluate(
+    evaluation = run_evaluation(test_cases, metrics, live)
+    run = build_run(
+        cases, agent_results, test_cases, evaluation, app=app, judge=judge, live=live, agent_wall=agent_wall
+    )
+    return finish(run, args)
+
+
+def run_evaluation(test_cases: list[LLMTestCase], metrics: list, live: bool):
+    return evaluate(
         test_cases=test_cases,
         metrics=metrics,
         async_config=AsyncConfig(run_async=live, max_concurrent=4),
         display_config=DisplayConfig(print_results=False, show_indicator=False),
     )
 
+
+def build_run(cases, agent_results, test_cases, evaluation, *, app, judge, live: bool, agent_wall: float) -> dict:
+    """Turn one DeepEval evaluation of the agent's results into a results/latest.json record."""
     by_name = {tr.name: tr for tr in evaluation.test_results}
     case_rows, metric_totals = [], {}
     for case, res, tc in zip(cases, agent_results, test_cases, strict=True):
@@ -245,8 +256,12 @@ def main() -> int:
         "summary": summary,
         "cases": case_rows,
     }
+    return run
 
-    # ---- gates -----------------------------------------------------------
+
+def finish(run: dict, args) -> int:
+    """Apply the gates, write the results file and print the report."""
+    summary, case_rows = run["summary"], run["cases"]
     failures = []
     if summary["pass_rate"] < args.min_pass_rate:
         failures.append(f"pass rate {summary['pass_rate']:.0%} < required {args.min_pass_rate:.0%}")
@@ -271,8 +286,8 @@ def main() -> int:
             if not m["success"]:
                 print(f"{'':<4}x {m['name']}: {m['reason']}")
     print(
-        f"\n[{run['mode']}] pass {passed}/{len(case_rows)}  cost ${total_cost:.6f}  "
-        f"(always-{priciest.id}: ${summary['always_frontier_cost_usd']:.6f}, "
+        f"\n[{run['mode']}] pass {summary['passed']}/{len(case_rows)}  cost ${summary['total_cost_usd']:.6f}  "
+        f"(always-{summary['always_frontier_model']}: ${summary['always_frontier_cost_usd']:.6f}, "
         f"saved {summary['savings_vs_frontier']:.0%})  -> {out}"
     )
     for f in failures:
