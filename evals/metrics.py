@@ -101,7 +101,9 @@ class ArgumentMatchMetric(_Deterministic):
 
 
 class StepEfficiencyMetric(_Deterministic):
-    """Penalise redundant tool calls: allow one extra call beyond the expected set."""
+    """Penalise redundant tool calls beyond the expected set.
+
+    Allows `slack` extra calls by default; a case can override it with `step_slack`."""
 
     def __init__(self, threshold: float = 1.0, slack: int = 1):
         self.threshold, self.slack = threshold, slack
@@ -113,7 +115,8 @@ class StepEfficiencyMetric(_Deterministic):
     def measure(self, test_case: LLMTestCase, *args, **kwargs) -> float:
         n_exp = len(test_case.expected_tools or [])
         n_act = len(test_case.tools_called or [])
-        allowed = n_exp + self.slack
+        slack = (test_case.metadata or {}).get("step_slack")
+        allowed = n_exp + (self.slack if slack is None else slack)
         self.score = 1.0 if n_act <= allowed else round(allowed / n_act, 4)
         self.success = self.score >= self.threshold
         self.reason = f"{n_act} tool calls (expected {n_exp}, allowed {allowed})"

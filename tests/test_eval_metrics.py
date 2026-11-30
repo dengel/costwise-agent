@@ -43,3 +43,13 @@ def test_step_efficiency():
     calls = [ToolCall(name="t")] * 4
     m.measure(case(tools_called=calls, expected_tools=[ToolCall(name="t")]))
     assert not m.success
+
+
+def test_step_efficiency_per_case_slack():
+    m = StepEfficiencyMetric()
+    calls = [ToolCall(name="t")] * 4
+    expected = [ToolCall(name="t")] * 2
+    m.measure(case(tools_called=calls, expected_tools=expected, meta={"step_slack": 2}))
+    assert m.success and m.reason == "4 tool calls (expected 2, allowed 4)"
+    m.measure(case(tools_called=calls, expected_tools=expected, meta={"step_slack": 0}))
+    assert not m.success

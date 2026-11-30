@@ -86,6 +86,7 @@ def to_test_case(case: dict, res: AgentResult, tool_docs: dict[str, str] | None 
         metadata={
             "max_cost_usd": case["max_cost_usd"],
             "min_tier": case.get("min_tier"),
+            "step_slack": case.get("step_slack"),
             "expected_args": case.get("expected_tools") or [],
             "steps": res.steps,
         },

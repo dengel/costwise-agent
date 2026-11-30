@@ -91,3 +91,5 @@ cases:
       claim is the better route if the headphones are defective.
     max_cost_usd: 0.05
     min_tier: 2
+    # Open-ended analysis: a second KB search or a refund check is reasonable, not waste.
+    step_slack: 2
