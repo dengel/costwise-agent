@@ -69,6 +69,7 @@ jobs:
           mkdir -p prev
           curl -fsSL "${PAGES_URL}data/latest.json"  -o prev/latest.json  || echo "no baseline yet"
           curl -fsSL "${PAGES_URL}data/history.json" -o prev/history.json || echo "[]" > prev/history.json
+          curl -fsSL "${PAGES_URL}data/experiments.json" -o prev/experiments.json || echo "[]" > prev/experiments.json
 
       - name: Run DeepEval suite
         id: eval
@@ -95,7 +96,9 @@ jobs:
 
       - name: Build dashboard
         if: steps.mode.outputs.publish == 'true' && hashFiles('results/latest.json') != ''
-        run: python dashboard/build.py --latest results/latest.json --history-in prev/history.json --out site
+        run: >-
+          python dashboard/build.py --latest results/latest.json --history-in prev/history.json
+          --experiments-in prev/experiments.json --out site
 
       - uses: actions/upload-pages-artifact@v3
         if: steps.mode.outputs.publish == 'true' && hashFiles('site/index.html') != ''

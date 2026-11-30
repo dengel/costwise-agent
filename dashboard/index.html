@@ -114,6 +114,11 @@ a { color: var(--series-1); }
     <h2>Tasks · latest run</h2><div class="sub" style="margin-bottom:8px">Failed metrics show their reason</div>
     <div style="overflow-x:auto"><table id="cases"></table></div>
   </section>
+
+  <section class="card" style="margin-top:12px">
+    <h2>Experiments</h2><div class="sub" style="margin-bottom:8px">Runs of experiment branches. Each is compared with <code>main</code> in the same mode; experiments never feed the history above or the cost gate.</div>
+    <div style="overflow-x:auto" id="experiments"></div>
+  </section>
   <div id="tip" role="tooltip"></div>
 </div>
 
@@ -257,6 +262,40 @@ function render(mode) {
         <td><span class="status ${c.passed ? "ok" : "fail"}">${c.passed ? ICON_OK + "Pass" : ICON_BAD + "Fail"}</span></td>
         <td class="num">${usd(c.cost_usd)}</td><td>${models}</td><td>${tools}</td><td class="answer">${body}</td></tr>`;
     }).join("");
+  renderExperiments();
+}
+
+function delta(a, b, fmt, lowerIsBetter) {
+  if (b == null || a == null) return "";
+  const d = a - b;
+  if (Math.abs(d) < 1e-12) return '<div class="muted">same as main</div>';
+  const good = lowerIsBetter ? d < 0 : d > 0;
+  return `<div class="status ${good ? "ok" : "fail"}" style="font-weight:500;font-size:12px">${d > 0 ? "+" : "−"}${fmt(Math.abs(d))} vs main</div>`;
+}
+
+function renderExperiments() {
+  const exps = (DATA.experiments || []).slice().reverse();
+  const box = $("experiments");
+  if (!exps.length) { box.innerHTML = '<div class="muted">No experiments yet. Run the <code>Experiment</code> workflow with a branch name.</div>'; return; }
+  const baseOf = (mode) => DATA.history.filter((h) => h.mode === mode).at(-1);
+  const rows = exps.map((x) => {
+    const s = x.summary, b = (x.baseline || baseOf(x.mode))?.summary;
+    const failed = x.cases.filter((c) => !c.passed);
+    const fails = failed.length
+      ? failed.map((c) => `<div><b>${esc(c.name)}</b>: ${c.failed.map((m) => `${esc(m.name)}${m.score != null ? ` (${(+m.score).toFixed(2)})` : ""}`).join(", ")}</div>`).join("")
+      : '<span class="muted">none</span>';
+    const routing = Object.entries(s.routing || {}).sort((p, q) => q[1] - p[1]).map(([k, v]) => `<span class="chip">${esc(k)} ×${v}</span>`).join("");
+    const gate = x.gate_passed ? `<span class="status ok">${ICON_OK}passed</span>` : `<span class="status fail">${ICON_BAD}failed</span>`;
+    const tables = (x.extra?.tables || []).map((t) =>
+      `<details open><summary>${esc(t.title)}</summary><table style="margin-top:6px"><tr>${t.columns.map((c, i) => `<th${i ? ' class="num"' : ""}>${esc(c)}</th>`).join("")}</tr>${
+        t.rows.map((r) => `<tr>${r.map((v, i) => `<td${i ? ' class="num"' : ""}>${esc(v)}</td>`).join("")}</tr>`).join("")}</table></details>`).join("");
+    const note = x.extra?.note ? `<div class="muted" style="margin-top:6px">${esc(x.extra.note)}</div>` : "";
+    return `<tr><td><b>${esc(x.label || x.branch)}</b><div class="muted">${esc(x.branch)} · ${esc(x.git_sha)} · ${x.mode} · ${new Date(x.timestamp).toLocaleString()}${x.judge_model ? " · judge " + esc(x.judge_model) : ""}</div>${note}${tables}</td>
+      <td class="num">${pct(s.pass_rate)}${delta(s.pass_rate, b?.pass_rate, pct, false)}</td>
+      <td class="num">${usd(s.avg_cost_per_case_usd)}${delta(s.avg_cost_per_case_usd, b?.avg_cost_per_case_usd, usd, true)}</td>
+      <td>${routing}</td><td>${gate}</td><td class="answer">${fails}</td></tr>`;
+  }).join("");
+  box.innerHTML = `<table><tr><th>Experiment</th><th class="num">Pass rate</th><th class="num">Avg cost/task</th><th>Routing</th><th>Gate</th><th>Failed tasks</th></tr>${rows}</table>`;
 }
 
 function init() {
