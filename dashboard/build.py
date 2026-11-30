@@ -88,7 +88,9 @@ def main() -> None:
             base = json.loads(Path(a.experiment_baseline).read_text())
         run = json.loads(Path(a.experiment).read_text())
         exp = experiment_record(run, label=a.label, branch=a.branch, baseline=base)
-        experiments = [e for e in experiments if e.get("run_id") != exp.get("run_id")]
+        # A rerun of the same experiment (branch + label + mode) replaces the earlier record.
+        same = lambda e: (e.get("branch"), e.get("label"), e.get("mode")) == (exp["branch"], exp["label"], exp["mode"])  # noqa: E731
+        experiments = [e for e in experiments if e.get("run_id") != exp.get("run_id") and not same(e)]
         experiments.append(exp)
         experiments = experiments[-MAX_EXPERIMENTS:]
     else:
