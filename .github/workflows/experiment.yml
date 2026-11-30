@@ -1,0 +1,131 @@
+name: Experiment
+
+# Run the eval suite on an experiment branch and publish the result to the
+# dashboard's Experiments section. Dispatch it from main (only main may deploy
+# to Pages); the branch input picks the code under test.
+#
+#   gh workflow run experiment.yml -f branch=exp/my-idea -f label="My idea" -f mode=mock
+#
+# A branch may ship evals/experiment.py to replace the standard run; it must
+# write results/latest.json in run_evals.py's format and may add an
+# "experiment" key ({note, tables}) that the dashboard renders.
+#
+# Experiments never touch data/latest.json (the cost-gate baseline) or
+# data/history.json (main's trend); they go to data/experiments.json.
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Experiment branch"
+        required: true
+        type: string
+      label:
+        description: "Short label for the dashboard"
+        required: true
+        type: string
+      mode:
+        description: "Eval mode"
+        type: choice
+        options: [mock, live]
+        default: mock
+
+permissions:
+  contents: read
+
+# Serialise experiment publishes: each one reads experiments.json, appends and redeploys.
+concurrency:
+  group: experiments
+  cancel-in-progress: false
+
+env:
+  DEEPEVAL_TELEMETRY_OPT_OUT: "1"
+  PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+
+jobs:
+  run:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: main
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          path: exp
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e "./exp[dev]"
+
+      - name: Run evals on the experiment branch
+        working-directory: exp
+        env:
+          COSTWISE_MODE: ${{ inputs.mode }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          COSTWISE_JUDGE_MODEL: ${{ vars.COSTWISE_JUDGE_MODEL || 'claude-sonnet-5-5' }}
+          EVAL_MIN_PASS_RATE: ${{ inputs.mode == 'live' && '0.8' || '1.0' }}
+          GITHUB_REF_NAME: ${{ inputs.branch }}
+        run: |
+          export GITHUB_SHA="$(git rev-parse HEAD)"
+          set +e
+          if [ -f evals/experiment.py ]; then python evals/experiment.py; else python evals/run_evals.py; fi
+          echo "eval exit code: $? (recorded, not enforced: experiments may fail the gate on purpose)"
+          test -f results/latest.json
+
+      - name: Job summary
+        run: python main/evals/summary_md.py exp/results/latest.json "$PAGES_URL" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fetch the published dashboard data
+        run: |
+          mkdir -p prev
+          curl -fsSL "${PAGES_URL}data/latest.json" -o prev/latest.json
+          curl -fsSL "${PAGES_URL}data/history.json" -o prev/history.json || echo "[]" > prev/history.json
+          curl -fsSL "${PAGES_URL}data/experiments.json" -o prev/experiments.json || echo "[]" > prev/experiments.json
+
+      # Baseline to compare against: main's published live run, or (mock) main's suite run
+      # here in mock mode, which is free and deterministic.
+      - name: Baseline from main
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          if [ "$MODE" = "mock" ]; then
+            pip install -q -e ./main
+            (cd main && COSTWISE_MODE=mock python evals/run_evals.py --out ../prev/baseline.json --min-pass-rate 0) | tail -1
+          else
+            cp prev/latest.json prev/baseline.json
+          fi
+
+      - name: Build dashboard
+        env:
+          LABEL: ${{ inputs.label }}
+          BRANCH: ${{ inputs.branch }}
+        run: >-
+          python main/dashboard/build.py --latest prev/latest.json --history-in prev/history.json
+          --experiments-in prev/experiments.json --experiment exp/results/latest.json
+          --experiment-baseline prev/baseline.json --label "$LABEL" --branch "$BRANCH" --out site
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experiment-results
+          path: exp/results/
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy-dashboard:
+    needs: run
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
