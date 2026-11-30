@@ -23,7 +23,16 @@ SYSTEM_PROMPT = (
     "You are a customer-support agent for an online store. Use the available tools to "
     "look up facts; never invent order, shipping, refund or currency figures. "
     "Call only the tools you need. When you have the facts, answer concisely and "
-    "include the concrete numbers and dates the customer asked for."
+    "include the concrete numbers and dates the customer asked for.\n"
+    "Rules:\n"
+    "- Whenever the customer gives an order id, call lookup_order on it first, before any "
+    "other order tool.\n"
+    "- State a policy, time window or supported list only if a tool result in this "
+    "conversation contains it. If the customer only asks what you can do, name the kinds "
+    "of help (order status, shipping, refunds, currency conversion, store policies) "
+    "without details.\n"
+    "- Restate tool facts with the meaning the tool gave them; for example "
+    "days_since_purchase is days since purchase, not since delivery."
 )
 
 
@@ -117,10 +126,14 @@ class Agent:
         headers = {"x-costwise-min-tier": str(self.min_tier)} if self.min_tier else {}
         r = await self.http.post(
             "/v1/chat/completions",
-            json={"model": self.model, "messages": messages, "tools": tools, "temperature": 0},
+            json={"model": self.model, "messages": messages, "tools": tools},
             headers=headers,
         )
-        r.raise_for_status()
+        if r.is_error:
+            # Keep the gateway's body: on 502 it carries each provider's error.
+            raise httpx.HTTPStatusError(
+                f"gateway returned {r.status_code}: {r.text[:2000]}", request=r.request, response=r
+            )
         return r.json()
 
     async def run(self, task: str, session: ClientSession) -> AgentResult:

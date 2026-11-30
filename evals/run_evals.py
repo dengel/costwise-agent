@@ -63,10 +63,14 @@ async def run_agent(cases: list[dict], app) -> tuple[list[AgentResult], list[Too
     return results, available
 
 
-def to_test_case(case: dict, res: AgentResult) -> LLMTestCase:
+def to_test_case(case: dict, res: AgentResult, tool_docs: dict[str, str] | None = None) -> LLMTestCase:
     tool_context = [
         f"{t.name}({json.dumps(t.arguments)}) -> {json.dumps(t.output, default=str)}" for t in res.tool_calls
     ]
+    # The agent sees each tool's description, so facts it states from them are grounded.
+    for name in dict.fromkeys(t.name for t in res.tool_calls):
+        if (tool_docs or {}).get(name):
+            tool_context.append(f"tool description of {name}: {tool_docs[name]}")
     return LLMTestCase(
         name=case["name"],
         input=case["input"],
@@ -154,7 +158,8 @@ def main() -> int:
     agent_results, available_tools = asyncio.run(run_agent(cases, app))
     agent_wall = time.perf_counter() - t0
 
-    test_cases = [to_test_case(c, r) for c, r in zip(cases, agent_results, strict=True)]
+    tool_docs = {t.name: t.description or "" for t in available_tools}
+    test_cases = [to_test_case(c, r, tool_docs) for c, r in zip(cases, agent_results, strict=True)]
     metrics = build_metrics(live, judge, available_tools)
     evaluation = evaluate(
         test_cases=test_cases,
