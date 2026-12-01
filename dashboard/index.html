@@ -219,7 +219,14 @@ function render(mode) {
   const { history, latest } = DATA;
   const s = latest.summary;
   const ok = latest.gate?.passed !== false;
-  $("gate").innerHTML = `<span class="badge ${ok ? "good" : "bad"}">${ok ? ICON_OK : ICON_BAD}${ok ? "Gate passed" : "Gate failed"}</span>`;
+  const fb = latest.fallbacks || { models: {}, broken: [] };
+  const fbModels = Object.keys(fb.models);
+  const fbBadge = fb.broken.length
+    ? `<span class="badge bad" title="${esc(fb.broken.map((m) => fb.models[m].sample_error).join("\n"))}">${ICON_BAD}Broken model: ${esc(fb.broken.join(", "))}</span>`
+    : fbModels.length
+      ? `<span class="badge" title="${esc(fbModels.map((m) => `${m}: ${fb.models[m].failures} failed, ${fb.models[m].served} served`).join("\n"))}">${fb.fallback_calls} fallback${fb.fallback_calls === 1 ? "" : "s"}</span>`
+      : "";
+  $("gate").innerHTML = `<span class="badge ${ok ? "good" : "bad"}">${ok ? ICON_OK : ICON_BAD}${ok ? "Gate passed" : "Gate failed"}</span> ${fbBadge}`;
   $("meta").textContent = `latest: ${latest.git_sha} on ${latest.ref} · ${latest.mode} mode · ${new Date(latest.timestamp).toLocaleString()}${latest.judge_model ? " · judge " + latest.judge_model : ""}`;
 
   const tiles = [
@@ -258,7 +265,9 @@ function render(mode) {
   $("cases").innerHTML = `<tr><th>Task</th><th>Result</th><th class="num">Cost</th><th>Models</th><th>Tools called</th><th>Answer / failures</th></tr>` +
     latest.cases.map((c) => {
       const fails = c.metrics.filter((m) => !m.success);
-      const models = [...new Set(c.models)].map((m) => `<span class="chip">${esc(m)}</span>`).join("");
+      const fbe = c.fallback_errors || [];
+      const models = [...new Set(c.models)].map((m) => `<span class="chip">${esc(m)}</span>`).join("") +
+        (fbe.length ? `<div class="muted" title="${esc(fbe.join("\n"))}">↪ ${fbe.length} fallback${fbe.length === 1 ? "" : "s"} from ${esc([...new Set(fbe.map((e) => e.split(":")[0]))].join(", "))}</div>` : "");
       const tools = c.tools_called.map((t) => `<span class="chip">${esc(t.name)}</span>`).join("") || '<span class="muted">none</span>';
       const body = fails.length
         ? fails.map((m) => `<div><b>${esc(m.name)}</b> ${m.score != null ? `(${(+m.score).toFixed(2)})` : ""}: ${esc(m.reason || m.error)}</div>`).join("")

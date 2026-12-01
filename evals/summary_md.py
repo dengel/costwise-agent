@@ -19,6 +19,25 @@ def judge_line(run: dict) -> str:
     )
 
 
+def fallback_section(report: dict | None) -> list[str]:
+    if not report or not report["models"]:
+        return []
+    out = [
+        "",
+        "### Provider fallbacks",
+        "",
+        f"{report['fallback_calls']} LLM calls fell back to another model.",
+        "",
+        "| Model | Failed calls | Calls served | Status | Example error |",
+        "|---|---|---|---|---|",
+    ]
+    for m, v in report["models"].items():
+        status = "❌ broken" if m in report["broken"] else "⚠️ intermittent"
+        err = v["sample_error"].replace("\n", " ").replace("|", "/")[:160]
+        out.append(f"| `{m}` | {v['failures']} | {v['served']} | {status} | {err} |")
+    return out
+
+
 def cost_section(report: dict | None) -> list[str]:
     if not report:
         return ["", "### Cost vs baseline", "", "_No baseline in the same mode: cost gate skipped._"]
@@ -70,6 +89,7 @@ def render(run: dict, dashboard_url: str | None = None) -> str:
     for f in gate.get("failures", []):
         lines.append(f"> **Gate failed:** {f}")
     lines += cost_section(run.get("cost_gate"))
+    lines += fallback_section(run.get("fallbacks"))
     failed = [c for c in run["cases"] if not c["passed"]]
     if failed:
         lines += ["", "### Failing tasks", "", "| Task | Metric | Reason |", "|---|---|---|"]
