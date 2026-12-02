@@ -35,6 +35,7 @@ from deepeval import evaluate  # noqa: E402
 from deepeval.evaluate.configs import AsyncConfig, DisplayConfig  # noqa: E402
 from deepeval.metrics import GEval, ToolCorrectnessMetric  # noqa: E402
 from deepeval.test_case import LLMTestCase, SingleTurnParams, ToolCall  # noqa: E402
+from fallbacks import fallback_report  # noqa: E402
 from gate import case_hash, compare_costs, dataset_hash, format_report  # noqa: E402
 from judge import GatewayJudge  # noqa: E402
 from judge_cache import CachedJudgeMetric, JudgeCache  # noqa: E402
@@ -367,13 +368,17 @@ def main() -> int:
         "ref": os.environ.get("GITHUB_REF_NAME", "local"),
         "mode": "live" if live else "mock",
         "dataset_hash": dataset_hash(cases),
+        "fallbacks": fallback_report([s for r in agent_results for s in r.steps]),
         "judge_model": judge.get_model_name() if judging else None,
         "summary": summary,
         "cases": case_rows,
     }
 
     # ---- gates -----------------------------------------------------------
-    failures = []
+    failures = list(run["fallbacks"]["failures"])
+    for m in run["fallbacks"]["flaky"]:
+        v = run["fallbacks"]["models"][m]
+        print(f"fallback warning: {m} failed {v['failures']} calls (served {v['served']}): {v['sample_error'][:160]}")
     if summary["pass_rate"] < args.min_pass_rate:
         failures.append(f"pass rate {summary['pass_rate']:.0%} < required {args.min_pass_rate:.0%}")
     if args.baseline and not Path(args.baseline).exists():

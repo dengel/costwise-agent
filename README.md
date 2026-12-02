@@ -140,6 +140,7 @@ The same data is in the JSON body under `costwise`: signals, reason, tokens and 
 
 **Gates** (non-zero exit fails the build):
 - pass rate below the threshold (100% in mock mode, 80% live)
+- a **broken model**: one the gateway tried at least twice and that never served a call in the run ([`evals/fallbacks.py`](evals/fallbacks.py)). Fallbacks keep tasks passing when a provider rejects every request, so without this check a dead model would go unnoticed. Occasional failures from a model that also served calls are reported as warnings in the job summary and on the dashboard, but don't fail the gate.
 - cost regression against the **baseline**: the results artifact of the last successful `main` run in the same mode ([`evals/fetch_baseline.sh`](evals/fetch_baseline.sh); PRs compare mock with mock). Only tasks present in both runs with the same definition hash are compared ([`evals/gate.py`](evals/gate.py)). It fails if their summed cost rises more than 25%, or any one task costs over 2× its baseline and more than $0.001 above it. New or changed tasks are reported, not gated.
 
 **Trials.** `--trials N` runs each task N times. A task passes when a majority of trials pass every metric, shown scores are medians, and cost and routing are per-trial averages, so the numbers compare with single-trial runs. Tasks whose trials disagree are flagged *flaky*. The weekly run uses 3 trials.
