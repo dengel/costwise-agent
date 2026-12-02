@@ -32,7 +32,7 @@ sys.path.insert(0, str(ROOT / "evals"))
 os.environ.setdefault("DEEPEVAL_TELEMETRY_OPT_OUT", "1")
 
 from deepeval import evaluate  # noqa: E402
-from deepeval.evaluate.configs import AsyncConfig, DisplayConfig  # noqa: E402
+from deepeval.evaluate.configs import AsyncConfig, DisplayConfig, ErrorConfig  # noqa: E402
 from deepeval.metrics import GEval, ToolCorrectnessMetric  # noqa: E402
 from deepeval.test_case import LLMTestCase, SingleTurnParams, ToolCall  # noqa: E402
 from fallbacks import fallback_report  # noqa: E402
@@ -165,6 +165,22 @@ def build_metrics(
     return deterministic + [cached(m) for m in judged]
 
 
+# A metric that raises (e.g. the judge's reply is still malformed after its re-asks) is
+# recorded as a failed metric with its error, instead of aborting the whole run and
+# losing every other verdict, the results artifact and the dashboard update.
+METRIC_ERRORS = ErrorConfig(ignore_errors=True)
+
+
+def metric_errors(case_trials: list[tuple[str, list[dict]]]) -> list[dict]:
+    """Every metric that errored, per task and trial (a trial's rows from metric_rows)."""
+    return [
+        {"case": name, "trial": t, "metric": r["name"], "error": str(r["error"])[:300]}
+        for t, (name, rows) in enumerate(case_trials)
+        for r in rows
+        if r.get("error")
+    ]
+
+
 def run_evaluation_for_test(test_cases: list[LLMTestCase], metrics: list):
     """evaluate() as the live suite runs it (async), without the agent; used by tests."""
     return evaluate(
@@ -172,6 +188,7 @@ def run_evaluation_for_test(test_cases: list[LLMTestCase], metrics: list):
         metrics=metrics,
         async_config=AsyncConfig(run_async=True, max_concurrent=4),
         display_config=DisplayConfig(print_results=False, show_indicator=False),
+        error_config=METRIC_ERRORS,
     )
 
 
@@ -306,15 +323,17 @@ def main() -> int:
         metrics=metrics,
         async_config=AsyncConfig(run_async=live, max_concurrent=4),
         display_config=DisplayConfig(print_results=False, show_indicator=False),
+        error_config=METRIC_ERRORS,
     )
 
     by_name = {tr.name: tr for tr in evaluation.test_results}
-    case_rows, metric_totals = [], {}
+    case_rows, metric_totals, errors = [], {}, []
     for i, case in enumerate(cases):
         trials = [
             (trial_results[t][i], metric_rows(by_name[tc_name(case, t)], cache.hits if cache else None))
             for t in range(n_trials)
         ]
+        errors += metric_errors([(case["name"], rows) for _, rows in trials])
         row = aggregate_case(case, trials)
         for m in row["metrics"]:
             tot = metric_totals.setdefault(m["name"], [0, 0])
@@ -352,6 +371,8 @@ def main() -> int:
         "judge_calls": judge.calls,
         "judge_cache_hits": len(cache.hits) if cache else 0,
         "judge_cache_lookups": cache.lookups if cache else 0,
+        "judge_format_failures": judge.format_failures,
+        "metric_errors": len(errors),
         "avg_latency_s": round(statistics.fmean(c["latency_s"] for c in case_rows), 3),
         "agent_wall_s": round(agent_wall, 2),
         "trials": n_trials,
@@ -368,6 +389,7 @@ def main() -> int:
         "ref": os.environ.get("GITHUB_REF_NAME", "local"),
         "mode": "live" if live else "mock",
         "dataset_hash": dataset_hash(cases),
+        "metric_errors": errors,
         "fallbacks": fallback_report([s for r in agent_results for s in r.steps]),
         "judge_model": judge.get_model_name() if judging else None,
         "summary": summary,
@@ -379,6 +401,8 @@ def main() -> int:
     for m in run["fallbacks"]["flaky"]:
         v = run["fallbacks"]["models"][m]
         print(f"fallback warning: {m} failed {v['failures']} calls (served {v['served']}): {v['sample_error'][:160]}")
+    for e in errors:
+        print(f"metric error (recorded as a failure): {e['case']} / {e['metric']}: {e['error'][:160]}")
     if summary["pass_rate"] < args.min_pass_rate:
         failures.append(f"pass rate {summary['pass_rate']:.0%} < required {args.min_pass_rate:.0%}")
     if args.baseline and not Path(args.baseline).exists():
