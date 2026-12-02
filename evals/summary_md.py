@@ -13,10 +13,20 @@ def judge_line(run: dict) -> str:
         return "**Judge:** off (deterministic metrics only)."
     look, hits = s.get("judge_cache_lookups", 0), s.get("judge_cache_hits", 0)
     rate = f"{hits / look:.0%}" if look else "n/a"
+    bad = s.get("judge_format_failures", 0)
     return (
         f"**Judge:** `{run['judge_model']}`, {s.get('judge_calls', '?')} calls, "
         f"${s['judge_cost_usd']:.4f}, cache hits {hits}/{look} ({rate})."
+        + (f" {bad} malformed {'reply' if bad == 1 else 'replies'} recorded as failed metrics." if bad else "")
     )
+
+
+def errors_lines(errors: list[dict]) -> list[str]:
+    """Metrics that raised instead of scoring; each counts as a failed metric."""
+    if not errors:
+        return []
+    shown = ", ".join(sorted({f"{e['case']} / {e['metric']}" for e in errors})[:5])
+    return [f"**Metric errors:** {len(errors)}, recorded as failures ({shown}).", ""]
 
 
 def fallback_section(report: dict | None) -> list[str]:
@@ -74,6 +84,7 @@ def render(run: dict, dashboard_url: str | None = None) -> str:
         "",
         judge_line(run),
         "",
+        *errors_lines(run.get("metric_errors") or []),
         "| Metric | Pass rate |",
         "|---|---|",
         *[f"| {k} | {v:.0%} |" for k, v in s["metric_pass_rates"].items()],

@@ -79,7 +79,7 @@ class GatewayJudge(DeepEvalBaseLLM):
             except (ValueError, TypeError) as e:  # pydantic.ValidationError is a ValueError
                 if attempt == MAX_FORMAT_RETRIES:
                     self.format_failures += 1
-                    return content  # DeepEval raises; the caller records it as a metric error
+                    return content  # DeepEval raises; run_evals records it as a failed metric
                 self.format_retries += 1
                 messages += [
                     {"role": "assistant", "content": content},

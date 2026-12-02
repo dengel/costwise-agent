@@ -132,7 +132,7 @@ The same data is in the JSON body under `costwise`: signals, reason, tokens and 
 
 ¹ With `--judge` it also runs DeepEval's LLM-judged tool-*selection* check.
 
-**The judge goes through the gateway too** ([`evals/judge.py`](evals/judge.py)). Eval spend is budgeted and logged like any other traffic. The judge pins a model so scores stay comparable between runs. To reduce self-preference bias, set the `COSTWISE_JUDGE_MODEL` repo variable to a model from a different family than the agent.
+**The judge goes through the gateway too** ([`evals/judge.py`](evals/judge.py)). Eval spend is budgeted and logged like any other traffic. The judge pins a model so scores stay comparable between runs. To reduce self-preference bias, set the `COSTWISE_JUDGE_MODEL` repo variable to a model from a different family than the agent. A reply that doesn't match the verdict schema is re-asked twice. If it's still malformed, that metric fails with the error and the rest of the run carries on. The same goes for any metric that raises. The job summary counts these errors, and errored verdicts aren't cached.
 
 **Judge spend.** The judge costs far more than the agent (about 15× on the 13-task set), so:
 - `--judge/--no-judge` makes it explicit. PRs run `--no-judge`; pushes to `main`, the weekly run and manual runs judge.
@@ -201,7 +201,7 @@ evals/summary_md.py           job summary (Markdown)
 evals/readme_results.py       README results block (make readme)
 dashboard/                    static dashboard template + builder (history, experiments)
 .github/workflows/            ci.yml, evals.yml, experiment.yml
-tests/                        router, gateway, agent e2e, metrics, gate, trials, judge, cache
+tests/                        router, gateway, agent e2e, metrics, gate, trials, judge, cache, metric errors
 ```
 
 ## Extending
